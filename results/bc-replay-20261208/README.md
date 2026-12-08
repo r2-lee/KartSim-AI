@@ -30,6 +30,14 @@ BC 计划的第一步：确认 `village_R01_k1636_v56-ZeroHit_91.904_fingering.j
 
 5744 拍后没有完赛，progress 为负。原因：专家指法在同一个 16 ms tick 内经常有多次 down/up（例如 `exceed down false` 后立刻 `down true`，以及 left/right 的快速点按），这是 **边沿触发**（EX/双喷/点按转向）；5 头动作只能表示“这个 16 ms 内最终按住什么”，无法表达 re-press。
 
+### 3. Held+Pulse 通过 env-server 0x54：同样精确 91.904 s
+
+```json
+{"done":"finished","raceMs":91904.0,"ticks":5744,"progress":7421.2}
+```
+
+Held + Pulse 编解码已接进 env-server：`0x54` 命令每 env 读一个 uint16（7 键 × 2 bit），`KART_DUAL_BOOST=assist`、`KART_EXPERT_START=1`、`KART_LINE_OBS=1`。原 `0x53` 96 动作协议不变，`league1/best.pt` 回归仍精确 106.05 s。
+
 ## 结论
 
 - 专家指法可以在游戏物理里精确复现，但**不能用现有 5 头 held 动作空间做 BC**；直接映射会丢失边沿事件，open-loop 回放已经失败。

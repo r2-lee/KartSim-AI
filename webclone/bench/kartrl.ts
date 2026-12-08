@@ -2,7 +2,7 @@
 // the next few route gates in the car frame and a boundary lidar; the reward is progress
 // between the track's own gates. No human reference line is used.
 import { KartEnv, type Keys } from "./kartenv";
-import { decodeAction, encodeAction, steerObservation } from "./action-space";
+import { decodeAction, decodeHeldPulse, encodeAction, steerObservation } from "./action-space";
 import { applyFinishDriftDistanceGuard, buildFinishContext, finishContext, FINISH_OBS_DIM } from "./finish-context";
 import { ExceedRewardTracker } from "./exceed-reward";
 import { rayGridFor, type RayGrid } from "./ray-grid";
@@ -498,15 +498,27 @@ export class RlEnv {
       : action;
   }
 
-  step(action: number): [number, number] {
-    action = this.actionFor(action);
-    const [steer, accel, drift, boost, exceed] = decodeAction(action);
-    const keys: Keys = { left: steer === 1 || steer === 3, right: steer === 2 || steer === 3, up: accel === 1, down: accel === 2, drift: drift === 1, boost: boost === 1,
-      exceed: exceed === 1 };
+  step(action: number, heldPulse = false): [number, number] {
+    let keys: Keys, steer: number, accel: number, drift: number, boost: number, exceed: number;
+    let stepOnce: (tick: number) => ReturnType<KartEnv["step"]>;
+    if (heldPulse) {
+      const decoded = decodeHeldPulse(action, this.env.held);
+      keys = decoded.keys;
+      steer = decoded.steer; accel = decoded.accel; drift = decoded.drift; boost = decoded.boost; exceed = decoded.exceed;
+      // The first tick of the decision carries the Held+Pulse edges; a longer
+      // repeat holds the resulting keys for the remaining ticks.
+      stepOnce = (tick) => tick === 0 ? this.env.stepEdges(decoded.edges, decoded.held) : this.env.step(decoded.held);
+    } else {
+      action = this.actionFor(action);
+      [steer, accel, drift, boost, exceed] = decodeAction(action);
+      keys = { left: steer === 1 || steer === 3, right: steer === 2 || steer === 3, up: accel === 1, down: accel === 2, drift: drift === 1, boost: boost === 1,
+        exceed: exceed === 1 };
+      stepOnce = () => this.env.step(keys);
+    }
     const sectionBefore = this.section;
     let wall = false, ended = "";
     for (let i = 0; i < this.options.repeat; i++) {
-      const o = this.env.step(keys);
+      const o = stepOnce(i);
       wall ||= o.wall;
       this.follow();
       if (o.done) { ended = o.done; this.raceMs = o.raceMs; break; }

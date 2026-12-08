@@ -182,6 +182,19 @@ function recordGhost(e: RlEnv, done: number): void {
 const resetOut = new Float32Array(N * obsDim);
 const stepOut = new Float32Array(N * (2 * obsDim + 6));
 const bytes = (a: Float32Array) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+function writeStep(stepFor: (e: RlEnv, i: number) => [number, number]): void {
+  const tail = N * 2 * obsDim;
+  envs.forEach((e, i) => {
+    const [reward, done] = stepFor(e, i);
+    if (i === 0) recordGhost(e, done);
+    stepOut.set(e.obs, (N + i) * obsDim);
+    const t = tail + i * 6;
+    stepOut[t] = reward; stepOut[t + 1] = done; stepOut[t + 2] = e.outcome; stepOut[t + 3] = e.progress; stepOut[t + 4] = e.steps; stepOut[t + 5] = e.raceMs;
+    if (done) { e.reset(); if (i === 0) startGhost(); }
+    stepOut.set(e.obs, i * obsDim);
+  });
+  writeAll(bytes(stepOut));
+}
 for (;;) {
   const cmd = readExact(1);
   if (!cmd || cmd[0] === 0x51) break;
@@ -192,17 +205,14 @@ for (;;) {
   } else if (cmd[0] === 0x53) {
     const actions = readExact(N);
     if (!actions) break;
-    const tail = N * 2 * obsDim;
-    envs.forEach((e, i) => {
-      const [reward, done] = e.step(actions[i]!);
-      if (i === 0) recordGhost(e, done);
-      stepOut.set(e.obs, (N + i) * obsDim);
-      const t = tail + i * 6;
-      stepOut[t] = reward; stepOut[t + 1] = done; stepOut[t + 2] = e.outcome; stepOut[t + 3] = e.progress; stepOut[t + 4] = e.steps; stepOut[t + 5] = e.raceMs;
-      if (done) { e.reset(); if (i === 0) startGhost(); }
-      stepOut.set(e.obs, i * obsDim);
-    });
-    writeAll(bytes(stepOut));
+    writeStep((e, i) => e.step(actions[i]!));
+  } else if (cmd[0] === 0x54) {
+    // Held+Pulse: one uint16 per env (2 bits per physical key), see action-space.ts.
+    const raw = readExact(N * 2);
+    if (!raw) break;
+    const actions = new Uint16Array(N);
+    for (let i = 0; i < N; i++) actions[i] = raw[2 * i]! | (raw[2 * i + 1]! << 8);
+    writeStep((e, i) => e.step(actions[i]!, true));
   }
 }
 const shortcuts = shortcutSummary();

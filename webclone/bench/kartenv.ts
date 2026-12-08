@@ -512,6 +512,18 @@ export class KartEnv {
     return this.advance();
   }
 
+  /** One tick driven by explicit key edges (Held+Pulse).  applyKeys only derives one
+   *  edge per changed key, so it cannot express a re-press inside the same 16 ms tick. */
+  stepEdges(edges: readonly { action: number; down: boolean }[], held: Keys): Obs {
+    this.lastTap = undefined;
+    if (this.done) return this.obs(false);
+    this.now += this.tickMs;
+    if (this.dualBoost === "assist") this.lastTap = this.tapDualBooster(this.held);
+    if (edges.length) this.acc.dispatch(edges, effect => this.route(effect));
+    this.held = { ...held };
+    return this.advance();
+  }
+
   /**
    * "assist": tap the booster key when the tap arms the dual booster. Dual-booster state 8 says the booster has
    * burnt long enough, the kart is fast enough and nothing has armed it yet (driving/booster-state.ts). A press of

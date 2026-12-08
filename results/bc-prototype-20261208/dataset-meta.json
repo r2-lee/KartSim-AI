@@ -1,0 +1,12 @@
+{
+ "fingering": "/home/ndsc/kartsim-refs/village_R01_k1636_v56-ZeroHit_91.904_fingering.json",
+ "reference": "/home/ndsc/kartsim-refs/ksv-ref-checkpoints.rebuilt-20261207.json",
+ "track": "village_R01",
+ "kart": 1636,
+ "ticks": 5744,
+ "obsDim": 152,
+ "actionDim": 7,
+ "lineObsFlagMean": 1.0,
+ "finished": true,
+ "raceMs": 91904.0
+}

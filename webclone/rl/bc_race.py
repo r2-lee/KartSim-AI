@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Race a Held+Pulse BC checkpoint in env-server (command 0x54) and print the time.
+
+Example:
+  python bc_race.py --checkpoint selfdrive/bc-dataset/bc-expert.pt \
+      --reference /home/ndsc/kartsim-refs/ksv-ref-checkpoints.rebuilt-20261207.json
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import torch
+
+import bc_collect
+import held_pulse
+from bc_pretrain import BCPolicy, HEADS
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--checkpoint", type=Path, required=True)
+    ap.add_argument("--reference", type=Path, required=True)
+    ap.add_argument("--max-steps", type=int, default=7000)
+    ap.add_argument("--name", default="bc")
+    args = ap.parse_args()
+
+    checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
+    if not checkpoint.get("heldPulse") or list(checkpoint.get("heads") or []) != HEADS:
+        raise SystemExit("not a Held+Pulse BC checkpoint")
+    policy = BCPolicy()
+    policy.load_state_dict({key: value for key, value in checkpoint["policy"].items()
+                            if key.startswith("actor.")}, strict=False)
+    policy.eval()
+    mean = checkpoint["policy"]["obs_mean"].numpy()
+    var = np.maximum(checkpoint["policy"]["obs_var"].numpy(), 1e-6)
+
+    node = shutil.which("node")
+    if not node:
+        raise SystemExit("node not found (add Node 22+ to PATH)")
+    env = {**os.environ,
+           "KART_DUAL_BOOST": "assist", "KART_EXPERT_START": "1",
+           "KART_LINE_OBS": "1", "KART_PACE_MODE": "pos",
+           "KART_FINISH_BONUS": "500", "KART_TIME_PENALTY": "0", "KART_SPLIT_WEIGHT": "0"}
+    process = subprocess.Popen([node, "env-server.mjs", *bc_collect.env_server_argv(args.reference, args.max_steps)],
+                               cwd=bc_collect.CLIENT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, env=env)
+    try:
+        header = process.stdout.read(20)
+        if header[:4] != b"KRL1":
+            raise SystemExit("env-server did not start; run scripts/setup_env.py first")
+        n, obs_dim, _, _ = struct.unpack("<iiif", header[4:])
+        if n != 1 or obs_dim != 152:
+            raise SystemExit(f"unexpected env-server header: n={n} obs={obs_dim}")
+        process.stdin.write(b"\x52")
+        process.stdin.flush()
+        obs = np.frombuffer(process.stdout.read(n * obs_dim * 4), dtype=np.float32).copy()
+        steps = 0
+        while steps < args.max_steps:
+            normalized = np.clip((obs - mean) / np.sqrt(var), -10, 10)
+            with torch.no_grad():
+                logits = policy(torch.from_numpy(normalized).float().unsqueeze(0))
+                states = logits[0].argmax(dim=1).tolist()
+            action = held_pulse.encode(states)
+            process.stdin.write(b"\x54" + struct.pack("<H", action))
+            process.stdin.flush()
+            obs, reward, done, outcome, progress, env_steps, race_ms = bc_collect.read_step(process.stdout)
+            steps += 1
+            if done:
+                print(f"RESULT bc={args.name} outcome={int(outcome)} finished={int(outcome) == 1} "
+                      f"time={race_ms / 1000:.3f} s progress={progress:.1f} m steps={steps}")
+                return 0
+        print(f"RESULT bc={args.name} outcome=unfinished time=unknown progress={progress:.1f} m steps={steps}")
+        return 1
+    finally:
+        process.kill()
+        stderr = process.stderr.read().decode("utf-8", "replace")[-600:]
+        if stderr.strip():
+            print(stderr, file=sys.stderr)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
