@@ -153,6 +153,10 @@
 - smoke（8 envs）：带 `--line-obs --reference ksv-ref-checkpoints...json` 时 eval 从 **518 m** 开始，
   40 updates 到 **803 m**；帧堆叠/RSI/0x54 均正常。
 - 2a 暂时保留线观测（BC 初始化依赖）；2b 用赛道几何替换 87..151 后关闭 line obs。
+- **第一次 2a run（`offpolicy-2a`，06:54–07:22）**：eval 2016 = 291 m，eval 4000 = **−3 m**；
+  SAC actor 在 Q 未收敛时把 BC 初始化冲掉（q_loss 1–115 抖动、pi_loss 为负）。已停止。
+- **修复**：off-policy actor 损失加 demo BC CE（权重 2.0），actor warmup 提到 5000 updates（只训 Q）。
+  07:23 重启 `offpolicy-2a-b`，2 h；eval 2000/4000 应仍是 BC 行为，5000 后 actor 才开始更新。
 - 代码提交：`b6ce699`（Held+Pulse PPO + BC CE + RSI）；`5584489`（freeze-actor + m1b 重启）。
 
 ### A.8 快速命令

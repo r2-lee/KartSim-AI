@@ -236,6 +236,7 @@ def main() -> int:
     ap.add_argument("--tau", type=float, default=0.005)
     ap.add_argument("--demo-ratio", type=float, default=0.5)
     ap.add_argument("--actor-warmup-updates", type=int, default=1000)
+    ap.add_argument("--bc-weight", type=float, default=0.0)
     ap.add_argument("--buffer", type=int, default=50000)
     ap.add_argument("--steps-per-iter", type=int, default=256)
     ap.add_argument("--updates-per-iter", type=int, default=4)
@@ -303,6 +304,13 @@ def main() -> int:
     demo = Replay(len(demo_raw), stack_dim)
     d_obs, d_act, d_rew, d_next, d_done = demo_transitions(
         args.demo, args.frame_stack, args.line_obs, args.gamma, mean, var)
+    demo_obs_t = torch.from_numpy(d_obs).float()
+    demo_act_t = torch.from_numpy(d_act).long()
+    bc_rows = []
+    for h in range(H):
+        counts = np.bincount(d_act[:, h], minlength=S).astype(np.float32)
+        w = 1.0 / (counts + 1.0); w /= w.mean(); bc_rows.append(torch.tensor(w))
+    bc_class = torch.stack(bc_rows)
     demo.add(d_obs, d_act, d_rew, d_next, d_done)
     online = Replay(args.buffer, stack_dim)
     print(f"demo transitions {demo.size}; frame stack {args.frame_stack}; device {device}", flush=True)
@@ -376,6 +384,12 @@ def main() -> int:
                     logp = F.log_softmax(actor(obs), dim=-1)
                     q_det = q(obs).detach()
                     pi_loss = (logp.exp() * (args.alpha * logp - q_det)).sum(2).mean()
+                    if args.bc_weight:
+                        bi = torch.randint(0, len(demo_obs_t), (min(128, len(demo_obs_t)),))
+                        bc_logits = actor(demo_obs_t[bi].to(device))
+                        bc_ce = sum(F.cross_entropy(bc_logits[:, h, :], demo_act_t[bi, h].to(device),
+                                                   weight=bc_class[h].to(device)) for h in range(H)) / H
+                        pi_loss = pi_loss + args.bc_weight * bc_ce
                     opt_a.zero_grad(); pi_loss.backward(); nn.utils.clip_grad_norm_(actor.parameters(), 10); opt_a.step()
                 with torch.no_grad():
                     for tp, sp in zip(q_target.parameters(), q.parameters()):
