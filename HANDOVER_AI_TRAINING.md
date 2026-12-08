@@ -129,8 +129,12 @@
 - **eval 120/160/200/240/280/320**：280 m → 772 m → 1339 m → 502 m → **3116 m** → **3091 m**，median 始终 inf。
   训练 `episode_m` 1.8–2.0 km、entropy 降到 **0.99**、stalled 0.3–0.5；策略能跑得更远（约 3.1/7.4 km），
   但仍未完赛，det 也还没有一次 finished。
-- 当前判断：单帧 BC + BC CE 2.0 + 40 轮冻结能稳定把 full-start 从 stall 推到 ~3 km，但距完赛还远；
-  继续观察到 640/1280（约 08:27 结束）。若仍 noProgress，下一步是帧堆叠/GRU、提高 full-start 比例或更多专家轨迹。
+- **eval 440/480/520/560/600/640**：3097 / 3089 / **6814** / 3098 / 3109 / 3107 m，median 仍 inf；
+  其中 round 520 有一次 **6814 m / 122.18 s** 的近完赛（noProgress），但随后回到 ~3.1 km 平台。
+  训练 `episode_m` 2.0–2.5 km、entropy **0.69**、stalled 0.4–0.6、fps 6–7k。
+- 当前判断：单帧 BC + BC CE 2.0 + 40 轮冻结把 full-start 从 stall 推到 ~3.1 km 平台，偶尔接近 6.8 km，
+  但 median 始终 inf、没有一次 finished。剩余约 4 h 继续跑；若结束仍无 finished，下一步是帧堆叠/GRU、
+  提高 full-start 比例或更多专家轨迹，而不是继续同一配置。
 - 代码提交：`b6ce699`（Held+Pulse PPO + BC CE + RSI）；`5584489`（freeze-actor + m1b 重启）。
 
 ### A.8 快速命令
