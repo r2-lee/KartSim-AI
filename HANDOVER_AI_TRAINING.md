@@ -132,8 +132,13 @@
 - **eval 440/480/520/560/600/640**：3097 / 3089 / **6814** / 3098 / 3109 / 3107 m，median 仍 inf；
   其中 round 520 有一次 **6814 m / 122.18 s** 的近完赛（noProgress），但随后回到 ~3.1 km 平台。
   训练 `episode_m` 2.0–2.5 km、entropy **0.69**、stalled 0.4–0.6、fps 6–7k。
-- 当前判断：单帧 BC + BC CE 2.0 + 40 轮冻结把 full-start 从 stall 推到 ~3.1 km 平台，偶尔接近 6.8 km，
-  但 median 始终 inf、没有一次 finished。剩余约 4 h 继续跑；若结束仍无 finished，下一步是帧堆叠/GRU、
+- **eval 1000/1040/1080/1120/1160/1200/1240/1280**（06:42，round 1306，4.57h）：
+  det **113.52 s (finished)** → noProgress → noProgress → **108.42 s (finished, best)** → noProgress → noProgress →
+  109.36 s → 117.34 s；sample median 仍 inf（多数 sampled 未完赛）。
+  训练 `episode_m` 2.4–3.9 km、entropy **0.46**、stalled 0.15–0.37、fps ~7k。策略已能偶尔完整跑完 2 圈，
+  但 det 仍慢于 106.05、远未到 98。
+- 当前判断：单帧 BC + BC CE 2.0 + 40 轮冻结 + RSI 能从 stall 学到“偶尔完赛”，最佳 det 108.416；
+  剩余约 1.75 h（08:27 结束）。如果结束时 det 仍 >106，里程碑 1 的目标未达成；下一步应上帧堆叠/GRU、
   提高 full-start 比例或更多专家轨迹，而不是继续同一配置。
 - 代码提交：`b6ce699`（Held+Pulse PPO + BC CE + RSI）；`5584489`（freeze-actor + m1b 重启）。
 
