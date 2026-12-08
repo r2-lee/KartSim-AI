@@ -105,18 +105,24 @@
 4. **降级/放弃**：手写 MPC/纯跟踪控制器（实测 1.389 km 卡住）和单轨迹离线 IQL（512–602 m）——它们没有“偏离→救车”的数据，换算法不解决分布偏移。
 5. 如果以上都不收敛，接受 no-line 106.05 平台，或把目标改为“稳定性/碰撞/泛化”而不是绝对圈速。
 
-### A.9 里程碑 1 运行（2026-12-09 01:22 启动）
+### A.9 里程碑 1 运行（2026-12-09）
 
-- run：`heldpulse-m1`；启动 **01:22:52**，`--hours 7.1`，预计 **08:28** 左右结束。
-- 配置：`--held-pulse --repeat 1`，20 workers × 8 envs，160 envs；`bc-expert-best.pt` 初始化；
-  `--bc-data expert-91904.npz --bc-weight 0.5 --bc-decay-hours 4`；`--ret-var-init 27283`；
-  `--checkpoint-reward --ksv-time-reward 100`，`KART_PACE_MODE=pos`，`KART_LINE_OBS=1`，专家线参考；
-  `KART_DUAL_BOOST=assist`，`KART_EXPERT_START=1`，RSI 概率 0.7，RSI episode 1200 ticks。
-- 第一次 eval（round 40，0.13h）：**det noProgress 28.80 s / 269 m，median inf，best None**。
-  这是完整起点 eval（eval 不用 RSI）；训练仍继续。
-- 观察点：`episode_m` 从 ~700 到 ~1.6 km，`stalled` 0.2–0.5，fps 6–11k（RSI fast-forward 让 sim 占 40–57%）。
-- 下次检查：round 80/160。如果 det 仍 noProgress/median 很差，优先调整 BC 权重/熵/冻结 Actor，而不是继续盲跑。
-- 代码提交：`b6ce699`（Held+Pulse PPO + BC CE + RSI）。
+**第一个 run `heldpulse-m1`（01:22:52 → 02:03，已停止）**：
+
+- 配置：`--held-pulse --repeat 1`，160 envs，BC 权重 0.5/4h 衰减，RSI 0.7/1200 ticks，`--ret-var-init 27283`。
+- eval round 40：**noProgress 28.80 s / 269 m，median inf**；round 80：**noProgress 19.20 s / 276 m，median inf**。
+  训练 `episode_m` ~1.4–1.8 km、stalled 0.2–0.5；BC 先验被 PPO 快速冲掉，full-start eval 没有改善。
+- 结论：不冻 Actor + BC 0.5/entropy 0.003 不足以保住 BC，停止。
+
+**第二个 run `heldpulse-m1b`（02:06:56 启动，预计 08:27 结束）**：
+
+- 配置：同 m1，但 `--freeze-actor-rounds 40`（先只训 Critic）、`--bc-weight 2.0 --bc-decay-hours 6`、
+  `--entropy 0.0005`、`--lr 3e-5`、RSI 概率 0.6、`KART_RSI_EPISODE_STEPS=1200`、`--hours 6.35`。
+- 前 10 轮：KL=0（Actor 冻结）、entropy 1.5–1.7、episode_m 0.6–0.7 km、stalled 0.3–1.0；
+  fps 8–11k（RSI fast-forward 让 sim 占 40–55%）。
+- 待看：round 40（冻结期结束）和 80/160 的 full-start det/median。若冻结后 BC 仍是 518 m 且 PPO 不改善，
+  里程碑 1 的“单帧 BC + RSI”路线就需要升级为帧堆叠/GRU 或更多专家轨迹。
+- 代码提交：`b6ce699`（Held+Pulse PPO + BC CE + RSI）；后续 freeze 参数见本次提交。
 
 ### A.8 快速命令
 

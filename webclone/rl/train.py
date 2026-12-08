@@ -792,6 +792,8 @@ def main():
                     help="initial weight of the BC CE loss (linearly decays to 0)")
     ap.add_argument("--bc-decay-hours", type=float, default=4.0,
                     help="hours over which --bc-weight decays to 0 (0 keeps it constant)")
+    ap.add_argument("--freeze-actor-rounds", type=int, default=0,
+                    help="with --bc-data: update only the critic for this many rounds, keeping the BC actor intact")
     ap.add_argument("--init", default="",
                     help="start from the network in this file (another run's best.pt or last.pt); counters start at zero")
     ap.add_argument("--reset-ret-norm", action="store_true",
@@ -1111,7 +1113,7 @@ def main():
     state = {"steps": 0, "rounds": 0, "best": None, "farthest_m": 0.0,
              "ret_mean": 0.0, "ret_var": 1.0, "ret_count": 1e-4}
     bc_obs = bc_states = bc_class_weights = None
-    bc_schedule = {"weight": 0.0}
+    bc_schedule = {"weight": 0.0, "freeze_actor": False}
     if args.bc_data:
         if not args.held_pulse:
             ap.error("--bc-data is only used with --held-pulse")
@@ -1296,7 +1298,9 @@ def main():
                 pi_loss = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a).mean()
                 v_loss = 0.5 * (value - flat_ret[idx]).pow(2).mean()
                 loss = pi_loss + 0.5 * v_loss - args.entropy * entropy.mean()
-                if bc_obs is not None and bc_schedule["weight"] > 0:
+                if bc_schedule["freeze_actor"]:
+                    loss = 0.5 * v_loss
+                elif bc_obs is not None and bc_schedule["weight"] > 0:
                     bc_index = torch.randint(0, len(bc_obs), (min(128, len(bc_obs)),))
                     bc_x = policy.norm(bc_obs[bc_index].to(device))
                     bc_y = bc_states[bc_index].to(device)
@@ -1483,6 +1487,7 @@ def main():
         update_s = time.time() - update_start
         fps = T * B / round_s
         hours = (time.time() - started) / 3600
+        bc_schedule["freeze_actor"] = bool(args.freeze_actor_rounds and state["rounds"] < args.freeze_actor_rounds)
         if bc_obs is not None:
             bc_schedule["weight"] = (args.bc_weight if args.bc_decay_hours <= 0 else
                                      max(0.0, args.bc_weight * (1 - hours / args.bc_decay_hours)))
