@@ -94,16 +94,29 @@
 
 ### A.7 当前下一步（按优先级）
 
-1. **Held+Pulse 在线 PPO + BC 初始化/正则（最高优先级）**
-   - `train.py` 的 `Policy` 类支持任意 heads；还需把 `encode` / `Worker` / eval 接上 `0x54`，使用 `heads=[4]*7`（28 logits）；
-   - 用 `bc-expert-best.pt` / `bc-dagger-state-1.pt` 初始化 Actor，先冻结 Actor 热身 Critic；
-   - 损失 `PPO + λ·BC_CE`，BC 数据用专家 5744 条，λ 线性衰减到 0；
-   - 配合 **RSI**（专家轨迹每 50–100 ticks 的起点，70% 回合跑 ~1000 ticks，30% 跑整局）；
+1. **Held+Pulse 在线 PPO + BC 初始化/正则（最高优先级）——已实现并启动，见 A.9**
+   - `train.py` 已接 `--held-pulse`（`heads=[4]*7`，28 logits）、`0x54`、BC CE、RSI；
+   - 用 `bc-expert-best.pt` 初始化 Actor，BC CE 权重 0.5、4h 线性衰减；
+   - 损失 `PPO + λ·BC_CE`，BC 数据用专家 5744 条；
+   - 配合 **RSI**（专家动作每 50 ticks 的起点，70% 回合跑 1200 ticks，30% 跑整局）；
    - 这是把已打通的 `0x54` + `LINE_OBS=1` 转成成绩的最短路径。
 2. **更多专家/半专家轨迹**：5–10 条 91.9–100 s 指法/不同起点，降低 BC 过拟合，与 1 互补。
 3. **若仍走 BC**：4–8 帧堆叠或小 GRU + 稀有脉冲加权 CE，而不是单帧 MLP。
 4. **降级/放弃**：手写 MPC/纯跟踪控制器（实测 1.389 km 卡住）和单轨迹离线 IQL（512–602 m）——它们没有“偏离→救车”的数据，换算法不解决分布偏移。
 5. 如果以上都不收敛，接受 no-line 106.05 平台，或把目标改为“稳定性/碰撞/泛化”而不是绝对圈速。
+
+### A.9 里程碑 1 运行（2026-12-09 01:22 启动）
+
+- run：`heldpulse-m1`；启动 **01:22:52**，`--hours 7.1`，预计 **08:28** 左右结束。
+- 配置：`--held-pulse --repeat 1`，20 workers × 8 envs，160 envs；`bc-expert-best.pt` 初始化；
+  `--bc-data expert-91904.npz --bc-weight 0.5 --bc-decay-hours 4`；`--ret-var-init 27283`；
+  `--checkpoint-reward --ksv-time-reward 100`，`KART_PACE_MODE=pos`，`KART_LINE_OBS=1`，专家线参考；
+  `KART_DUAL_BOOST=assist`，`KART_EXPERT_START=1`，RSI 概率 0.7，RSI episode 1200 ticks。
+- 第一次 eval（round 40，0.13h）：**det noProgress 28.80 s / 269 m，median inf，best None**。
+  这是完整起点 eval（eval 不用 RSI）；训练仍继续。
+- 观察点：`episode_m` 从 ~700 到 ~1.6 km，`stalled` 0.2–0.5，fps 6–11k（RSI fast-forward 让 sim 占 40–57%）。
+- 下次检查：round 80/160。如果 det 仍 noProgress/median 很差，优先调整 BC 权重/熵/冻结 Actor，而不是继续盲跑。
+- 代码提交：`b6ce699`（Held+Pulse PPO + BC CE + RSI）。
 
 ### A.8 快速命令
 
