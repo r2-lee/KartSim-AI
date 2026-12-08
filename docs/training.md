@@ -229,6 +229,6 @@ league2 与 league1 的差异：
 
 ## 14. 2026-12-08 修复轮次
 
-`league.py` 的默认配方已切到修复版：`official 0.35 + flying-start`、`lr 1e-4`、`entropy 0.001`、position pace（`KART_PACE_MODE=pos`）、可信最快 ghost、checkpoint 模式保留 wall/rescue 惩罚。`kartrl.ts` 修复了线观测进度口径和 checkpoint 惩罚被覆盖的问题；`train.py` 修复了 `ret_var` 方差合并并新增 `--reset-ret-norm`。
+`league.py` 的默认配方已切到修复版：`official 0.35 + flying-start`、`lr 1e-4`、`entropy 0.001`、position pace（`KART_PACE_MODE=pos`）、可信最快 ghost、checkpoint 模式保留 wall/rescue 惩罚。`kartrl.ts` 修复了线观测进度口径和 checkpoint 惩罚被覆盖的问题；`train.py` 修复了 `ret_var` 方差合并，并新增 `--reset-ret-norm` / `--ret-var-init`：重置 mean/count、保留旧方差先验，或用新配方实测值冷启动（position pace 实测约 777567）。
 
 完整诊断、逐项代码改动、阶段 A/B 命令和验收指标见 [fixes-20261208.md](fixes-20261208.md)。这批改动还没有完整训练结果；阶段 A 如果圈速不升反降，先把 `KART_PACE_MODE` 切回 `time` 再判断。

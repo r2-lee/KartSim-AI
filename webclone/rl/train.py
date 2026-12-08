@@ -770,6 +770,9 @@ def main():
                     help="start from the network in this file (another run's best.pt or last.pt); counters start at zero")
     ap.add_argument("--reset-ret-norm", action="store_true",
                     help="with --init/--resume: discard the saved return normalization (use after changing the reward recipe)")
+    ap.add_argument("--ret-var-init", type=float, default=None,
+                    help="initial discounted-return variance for reward scaling; use a value measured from a short "
+                         "run of the new reward recipe when --reset-ret-norm would otherwise start from 1.0")
     ap.add_argument("--race", action="store_true", help="only time a saved model: this run's best, or the file given with --init")
     ap.add_argument("--races", type=int, default=3, help="with --race: how many races, the first deterministic and the rest sampled")
     ap.add_argument("--eval-races", type=int, default=1,
@@ -860,6 +863,8 @@ def main():
         ap.error("--resume-last requires --resume")
     if args.reset_ret_norm and not (args.init or args.resume):
         ap.error("--reset-ret-norm requires --init or --resume")
+    if args.ret_var_init is not None and args.ret_var_init <= 0:
+        ap.error("--ret-var-init must be positive")
     if args.repeat < 1:
         ap.error("--repeat must be at least 1")
     if args.pipeline < 1:
@@ -1084,7 +1089,12 @@ def main():
         # Keep the reward scale the network's value estimates were learned with,
         # unless a new reward recipe makes the old return statistics meaningless.
         if args.reset_ret_norm:
-            print("reset return normalization (ret_mean/ret_var/ret_count)", flush=True)
+            # A hard reset to 1.0 is orders of magnitude too small when the
+            # checkpoint's return scale is ~10^4.  Keep its variance as the prior
+            # unless an explicit calibrated value is given.
+            prior = args.ret_var_init if args.ret_var_init is not None else ckpt["state"].get("ret_var", 1.0)
+            state.update({"ret_mean": 0.0, "ret_var": prior, "ret_count": 1e-4})
+            print(f"reset return normalization (ret_mean=0, ret_var={prior:g}, ret_count=1e-4)", flush=True)
         else:
             state.update({key: ckpt["state"][key] for key in ("ret_var", "ret_count")
                           if key in ckpt["state"]})
@@ -1098,9 +1108,13 @@ def main():
         optim.load_state_dict(ckpt["optim"])
         state.update(ckpt["state"])
         if args.reset_ret_norm:
-            state.update({"ret_mean": 0.0, "ret_var": 1.0, "ret_count": 1e-4})
-            print("reset return normalization (ret_mean/ret_var/ret_count)", flush=True)
+            prior = args.ret_var_init if args.ret_var_init is not None else state.get("ret_var", 1.0)
+            state.update({"ret_mean": 0.0, "ret_var": prior, "ret_count": 1e-4})
+            print(f"reset return normalization (ret_mean=0, ret_var={prior:g}, ret_count=1e-4)", flush=True)
         print(f"resumed from {checkpoint_path.name} at {state['steps']} decisions, best={state['best']}", flush=True)
+    if args.ret_var_init is not None:
+        state.update({"ret_mean": 0.0, "ret_var": args.ret_var_init, "ret_count": 1e-4})
+        print(f"return normalization prior: ret_var={args.ret_var_init:g}", flush=True)
     (out / "config.json").write_text(json.dumps(vars(args), indent=1))
 
     def make_worker(i, remote=None):
