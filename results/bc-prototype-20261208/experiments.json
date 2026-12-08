@@ -1,0 +1,15 @@
+{
+  "held_pulse_replay": {"outcome": "finished", "raceMs": 91904, "ticks": 5744, "progress": 7421.2},
+  "bc_expert": {"outcome": "noProgress", "progress_m": 460.0, "steps": 1111},
+  "bc_expert_best": {"outcome": "noProgress", "progress_m": 518.2, "steps": 2400},
+  "dagger_progress_labels": {"outcome": "noProgress", "progress_m": 22.3, "steps": 1035},
+  "dagger_state_1": {"outcome": "noProgress", "progress_m": 1101.2, "steps": 2598},
+  "dagger_state_2": {"outcome": "noProgress", "progress_m": 615.9, "steps": 3443},
+  "dagger_state_3": {"outcome": "noProgress", "progress_m": 443.7, "steps": 884},
+  "controller_no_feedback": {"outcome": "finished", "raceMs": 91904, "steps": 5744, "note": "baseline: exact expert states, no feedback"},
+  "controller_pure_pursuit": {"best_progress_m": 1389.4, "steps": 2028, "outcome": "noProgress", "lookahead_points": 5},
+  "controller_feedback": {"best_progress_m": 1365.2, "steps": 2240, "outcome": "noProgress"},
+  "bc_controller_data": {"outcome": "noProgress", "progress_m": 736.2, "steps": 3600},
+  "iql_expert": {"outcome": "noProgress", "progress_m": 512.0, "steps": 2400},
+  "iql_combined_state_1": {"outcome": "noProgress", "progress_m": 601.9, "steps": 1105}
+}

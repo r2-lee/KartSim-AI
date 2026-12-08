@@ -26,6 +26,23 @@
   在专家轨迹稀疏处给出的动作不一定是该状态的最优纠正。
 - 继续用最近邻 DAgger 迭代会引入不一致标签（state-2/3 退化）。
 
+## 任务 1：state-conditioned 控制器 + DAgger
+
+- 纯专家 Held+Pulse 状态、无反馈：精确 91.904 s（基线）。
+- 线偏移反馈：最好 1358.8 m / 2267 steps；不同 lookahead（10–60 m）1320–1389 m。
+- progress-indexed 基态 ±pulse 归一化：1300–1301 m。
+- pure-pursuit 转向 + 专家 drift/boost/EX：最好 **1389.4 m / 2028 steps**，仍 noProgress。
+- 用该控制器自己的 1389 m 轨迹做 DAgger 数据，与专家合并（7772 samples）训练 BC：**736.2 m / 3600 steps**，不如 state-DAgger 的 1101 m。
+
+结论：简单线跟踪 + 专家前馈只能覆盖到 ~1.4 km，无法通过后段；控制器数据也没有改善 BC。
+
+## 任务 2：离线 RL（IQL）
+
+- 专家数据 5744 transitions，reward=progress delta + 终点 +10，IQL 3000 updates：
+  闭环 **512.0 m / 2400 steps**。
+- 专家 + state-DAgger-1 数据（8144 transitions）：**601.9 m / 1105 steps**。
+- Q/V loss 收敛到 ~0.002/0.0003，但策略仍无法闭环完赛；一条成功轨迹的离线 RL 不足以纠正分布偏移。
+
 ## 下一步选项
 
 1. **状态条件更强的专家**：用专家 KSV/指法 + 横向/朝向扰动，构造 `state -> expert action`
