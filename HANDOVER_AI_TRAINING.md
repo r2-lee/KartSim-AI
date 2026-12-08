@@ -137,9 +137,12 @@
   109.36 s → 117.34 s；sample median 仍 inf（多数 sampled 未完赛）。
   训练 `episode_m` 2.4–3.9 km、entropy **0.46**、stalled 0.15–0.37、fps ~7k。策略已能偶尔完整跑完 2 圈，
   但 det 仍慢于 106.05、远未到 98。
-- 当前判断：单帧 BC + BC CE 2.0 + 40 轮冻结 + RSI 能从 stall 学到“偶尔完赛”，最佳 det 108.416；
-  剩余约 1.75 h（08:27 结束）。如果结束时 det 仍 >106，里程碑 1 的目标未达成；下一步应上帧堆叠/GRU、
-  提高 full-start 比例或更多专家轨迹，而不是继续同一配置。
+- **最终状态（06:47，用户要求停止）**：m1b 运行 4.65 h、round 1330；best det **108.416 s**（round 1120），
+  det 只在 round 1000/1120/1240/1280 完赛（113.52 / 108.42 / 109.36 / 117.34 s），sample median **始终 inf**；
+  训练末期 `episode_m` 3.0–3.6 km、entropy 0.45、stalled 0.15–0.5、fps 6–8k。
+- 里程碑 1 结论：**未达成**（目标 <98；实际 best 108.416，仍慢于 no-line 106.05）。单帧 BC + BC CE + RSI
+  能学到“偶尔完赛”，但不能稳定完赛、也没有逼近 106；下一步转 **里程碑 2（off-policy + demo buffer + 帧堆叠 +
+  赛道几何观测）**，而不是继续同一配置。
 - 代码提交：`b6ce699`（Held+Pulse PPO + BC CE + RSI）；`5584489`（freeze-actor + m1b 重启）。
 
 ### A.8 快速命令
