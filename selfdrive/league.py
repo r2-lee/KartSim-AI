@@ -41,22 +41,29 @@ MIN_EVALS = 2
 SPREAD_LIMIT = 2.0
 REACH_TOL = 0.2
 ADVANCE_MARGIN = 0.15
+# Pick the fastest sample inside this window below the recent median; chasing a
+# single 3 s outlier made the median policy chase noise.
+CREDIBLE_FAST_MIN = 0.2
+CREDIBLE_FAST_MAX = 1.2
 
+# 2026-12-08 fix round: official=1.0 made all 160 envs sample the same ~8 s
+# stretch of track for a whole rollout (~13 rounds per 106 s race).  A mixed
+# reset distribution, wall penalties that survive checkpointReward, and a
+# position-based pace target are the first stage of the fix.
 COMMON = [
     "--map", "village_R01", "--laps", "2", "--rules", "5",
     "--workers", "20", "--envs", "8", "--pipeline", "2", "--repeat", "2",
-    "--episode-steps", "4000", "--official", "1.0", "--finish-aware",
+    "--episode-steps", "4000", "--official", "0.35", "--flying-start", "--finish-aware",
     "--kart", "1636", "--mode", "个人", "--speed-version", "国服", "--speed-tier", "标准",
-    "--lr", "0.00003", "--gamma", "0.997", "--lam", "0.95", "--clip", "0.2",
-    "--entropy", "0.003", "--epochs", "4", "--minibatch", "4096",
+    "--lr", "0.0001", "--gamma", "0.997", "--lam", "0.95", "--clip", "0.2",
+    "--entropy", "0.001", "--epochs", "4", "--minibatch", "4096",
     "--eval-every", str(EVAL_EVERY), "--eval-races", str(EVAL_RACES),
     "--max-kl", "0.03", "--rollback-patience", "3", "--rollback-regression", "0.03",
     "--torch-threads", "12", "--inference-threads", "2", "--device", "cpu",
     "--hours", str(MAX_SEGMENT_HOURS), "--checkpoint-reward",
     "--ksv-time-reward", "100", "--ksv-route-reward", "0",
-    "--low-speed-exceed-reward", "10", "--exceed-waste-penalty", "20",
-    "--gauge-reward", "10", "--mini-boost-reward", "50", "--start-boost-reward", "50",
-    "--drift-retention-reward", "2", "--gauge-full-drift-penalty", "10",
+    "--wall-penalty", "0.4", "--wall-speed-penalty", "0.05",
+    "--low-speed-exceed-reward", "1", "--exceed-waste-penalty", "2",
     "--name", NAME,
 ]
 ENV = {
@@ -65,6 +72,7 @@ ENV = {
     "KART_FINISH_BONUS": "500",
     "KART_TIME_PENALTY": "0",
     "KART_SPLIT_WEIGHT": "0",
+    "KART_PACE_MODE": "pos",
 }
 if NODE:
     ENV["PATH"] = NODE + os.pathsep + ENV.get("PATH", "")
@@ -151,13 +159,20 @@ def sampled_races(evals=10):
 
 
 def typical_generation():
-    """The single fastest recent sample is the target again; the median stays diagnostic."""
+    """Fastest credible sample: the fastest sample 0.2-1.2 s below the recent median.
+
+    A single outlier several seconds faster than the median is mostly luck and
+    makes the policy chase noise; a target at the median itself gives no
+    pressure.  Fall back to the fastest sample when the window is empty.
+    """
     samples = sampled_races(10)
     if len(samples) < 3:
         return None
     times = [seconds for seconds, _ in samples]
     typical = statistics.median(times)
-    best_time, best_path = min(samples, key=lambda item: item[0])
+    credible = [item for item in samples
+                if typical - CREDIBLE_FAST_MAX <= item[0] <= typical - CREDIBLE_FAST_MIN]
+    best_time, best_path = min(credible or samples, key=lambda item: item[0])
     return {"typical": typical, "best": best_time, "spread": typical - best_time,
             "path": best_path, "best_path": best_path, "target": best_time}
 
@@ -248,7 +263,13 @@ def write_state(index, current, policy_best, gen, round_no=None, det=None):
 
 def start_segment(index: int, ghost: Path):
     command = [str(PY), "-u", "train.py", *COMMON, "--ksv-reference", str(ghost)]
-    if (RUN / "best.pt").is_file() and index > 0:
+    if index > 0 and (RUN / "last.pt").is_file():
+        # Continue the segment's actual last state.  A bare --resume loads best.pt,
+        # which drops every round since the last record and restarts Adam from the
+        # old best.  train.py's own rollback still protects a genuinely regressed
+        # policy.
+        command.extend(["--resume", "--resume-last"])
+    elif (RUN / "best.pt").is_file() and index > 0:
         command.append("--resume")
     else:
         command.extend(["--init", str(INIT)])

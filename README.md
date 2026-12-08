@@ -31,6 +31,8 @@
 
 完整配方、观测/动作/奖励定义和失败路线见 [docs/training.md](docs/training.md) 与 [HANDOVER_AI_TRAINING.md](HANDOVER_AI_TRAINING.md)。
 
+> **2026-12-08 修复轮次**：针对 106 s 平台和 det 抖动，已修复 `kartrl.ts` 的线观测进度 Bug、`checkpointReward` 吞掉撞墙/救援/捷径惩罚、`ret_var` 方差合并偏差，并把 league 默认改为混合重置（`official 0.35 + flying-start`）、position pace、可信最快 ghost。改动与两阶段验收见 [docs/fixes-20261208.md](docs/fixes-20261208.md)；这批改动尚未跑完整训练。
+
 ## 目录
 
 ```text
@@ -140,6 +142,7 @@ python -u train.py ... --race --init /abs/path/league1/best.pt --name race-check
 - [docs/setup.md](docs/setup.md) — 安装、资源、常见错误
 - [docs/training.md](docs/training.md) — 观测/动作/奖励/PPO/eval/league 细节
 - [docs/results.md](docs/results.md) — 本轮结果、逐代曲线、平台原因
+- [docs/fixes-20261208.md](docs/fixes-20261208.md) — 106 s 平台/抖动问题的代码修复与阶段 A/B 方案
 - [HANDOVER_AI_TRAINING.md](HANDOVER_AI_TRAINING.md) — 2026-12-07 完整交接文档（权威）
 - [docs/legacy-handover-20261207.md](docs/legacy-handover-20261207.md) — 旧版 handover
 

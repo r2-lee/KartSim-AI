@@ -34,6 +34,10 @@ const CHECKPOINT_BONUS = 5, FINISH_TIME_WEIGHT = 1.0;
 const FINISH_BONUS = Number((globalThis as any).process?.env?.KART_FINISH_BONUS ?? 500);
 const TIME_PENALTY = Number((globalThis as any).process?.env?.KART_TIME_PENALTY ?? 0);
 const LINE_OBS = (globalThis as any).process?.env?.KART_LINE_OBS !== "0";
+// Dense pace reference: "pos" compares the reference's speed at the agent's own
+// route progress, so the term depends only on observed state; "time" keeps the
+// original race-clock comparison (progressAt(raceMs), where raceMs is not observed).
+const PACE_MODE = (globalThis as any).process?.env?.KART_PACE_MODE ?? "pos";
 // Experiment knob: the shipped value is 0.5; KART_SPLIT_WEIGHT lets one bundle run A/B weights.
 const SPLIT_TIME_WEIGHT = Number((globalThis as any).process?.env?.KART_SPLIT_WEIGHT ?? 0.5);
 const CHECKPOINT_COUNT = 61;
@@ -275,7 +279,7 @@ export interface RlOptions {
   ksvTimeReward?: number;
   /** Extra metres per metre driven near the reference line (0 = off). */
   ksvRouteReward?: number;
-  /** Checkpoint-only reward: completion bonus per gate and split/final time versus the reference; no other shaping. */
+  /** Checkpoint-only reward: gate/split/finish reward plus pace and timing shaping, replacing the base progress reward. */
   checkpointReward?: boolean;
 }
 
@@ -380,7 +384,7 @@ export class RlEnv {
     this.checkpointRewardDelta = 0; this.checkpointCount = 0;
     this.checkpointIndex = this.section;
     const route = this.env.world.getRouteState(this.env.v);
-    this.lastRouteDistance = route.distance;
+    this.lastRouteDistance = this.routeProgressOf(route);
     this.bestDistance = route.distance;
     this.guardLap = route.lap;
     this.lastRaceMs = this.env.now - this.env.startAt;
@@ -396,6 +400,22 @@ export class RlEnv {
     }
     this.observe();
     return this.obs;
+  }
+
+  /** Cumulative route progress in metres.
+   *
+   *  An official race's route.distance already spans laps (completedDistance keeps
+   *  growing across the lap counter), so use it directly.  Practice resets warp the
+   *  kart mid-track without rebasing that counter, so rebuild the value from the
+   *  main-loop section table and the lap number; that is also what the KSV line
+   *  reference and the pace target are indexed by.
+   */
+  private routeProgressOf(route: { section: number; lap: number; localDistance: number; distance: number }): number {
+    if (this.official) return route.distance;
+    const base = this.info.sectionDistance?.[route.section];
+    return Number.isFinite(base)
+      ? base! + route.localDistance + Math.max(0, route.lap - 1) * (this.info.lapDistance ?? this.info.lapLength)
+      : route.distance;
   }
 
   private local(): number {
@@ -495,16 +515,9 @@ export class RlEnv {
     }
     const route = this.env.world.getRouteState(this.env.v);
     const routeDistance = route.distance;
-    // Practice starts warp onto a section after resetRouteState, so their
-    // route.distance is still measured from the start line, not the current
-    // section.  Use the main-loop cumulative distance for the KSV line there.
-    let routeProgress = routeDistance;
-    if (!this.official && this.info.sectionDistance) {
-      const base = this.info.sectionDistance[this.section];
-      routeProgress = Number.isFinite(base)
-        ? base! + route.localDistance + Math.max(0, route.lap - 1) * (this.info.lapDistance ?? this.info.lapLength)
-        : NaN;
-    }
+    // Cumulative progress for the KSV line, checkpoint anchors and the pace target.
+    // Official route.distance already spans laps; practice is rebuilt from sections.
+    const routeProgress = this.routeProgressOf(route);
     const raceMs = this.env.now - this.env.startAt;
     const localStart = this.options.localSectionStart ?? -1, localEnd = this.options.localSectionEnd ?? -1;
     const localWall = wall && localStart >= 0 && localEnd >= localStart &&
@@ -512,9 +525,14 @@ export class RlEnv {
        (this.section >= localStart && this.section <= localEnd));
     const wallPenalty = ((this.options.wallPenalty ?? WALL_PENALTY_M) +
       (localWall ? (this.options.localWallPenalty ?? 0) : 0)) * this.options.repeat / PENALTY_TICKS;
-    let reward = REWARD_PER_M * (potential - this.potential) - (wall ? REWARD_PER_M * wallPenalty : 0);
+    // Keep every penalty in one variable: checkpointReward below replaces `reward`,
+    // so penalties added only to the base reward would silently disappear.
+    let penalty = wall ? REWARD_PER_M * wallPenalty : 0;
+    let reward = REWARD_PER_M * (potential - this.potential) - penalty;
     if (rescued) {
-      reward -= REWARD_PER_M * RESCUE_PENALTY_M * rescued;
+      const rescueCost = REWARD_PER_M * RESCUE_PENALTY_M * rescued;
+      penalty += rescueCost;
+      reward -= rescueCost;
       // The rescue teleports the kart back to the section start; that jump is
       // the game's, not reversing, so it must not trip the reverse guard.
       this.best = potential; this.bestStep = this.steps;
@@ -532,7 +550,10 @@ export class RlEnv {
     const reversed = guard.reversed;
     if (wall && this.options.wallSpeedPenalty) {
       // this.speedKmh is still the speed before this decision (observe() below refreshes it).
-      reward -= REWARD_PER_M * this.options.wallSpeedPenalty * Math.max(0, this.speedKmh - this.env.v.displaySpeedKmh());
+      const hitCost = REWARD_PER_M * this.options.wallSpeedPenalty *
+        Math.max(0, this.speedKmh - this.env.v.displaySpeedKmh());
+      penalty += hitCost;
+      reward -= hitCost;
     }
     if (this.options.ksvReference) {
       this.ksvReward = 0;
@@ -540,8 +561,8 @@ export class RlEnv {
       // One decision can cover at most repeat * 16 ms at 432 km/h.  A larger
       // route jump is a reset/teleport, not driving, and must not print reward.
       const cap = this.options.repeat * 0.016 * 120;
-      const aiDelta = Math.max(-cap, Math.min(cap, routeDistance - this.lastRouteDistance));
-      if (this.options.ksvTimeReward && !this.official && Number.isNaN(this.ksvAnchorMs)) {
+      const aiDelta = Math.max(-cap, Math.min(cap, routeProgress - this.lastRouteDistance));
+      if (PACE_MODE !== "pos" && this.options.ksvTimeReward && !this.official && Number.isNaN(this.ksvAnchorMs)) {
         // Practice resets put the kart at a standstill somewhere on the lap, so
         // there is no race clock to compare.  Once it is rolling, line the
         // ghost clock up with the moment the reference passed this spot; from
@@ -554,19 +575,33 @@ export class RlEnv {
           this.ksvAnchorRaceMs = raceMs;
         }
       }
-      if (this.options.ksvTimeReward && (this.official || Number.isFinite(this.ksvAnchorMs))) {
+      if (this.options.ksvTimeReward) {
         const ref = this.options.ksvReference;
-        const rawDelta = this.official
-          ? ref.progressAt(raceMs) - ref.progressAt(this.lastRaceMs)
-          : ref.progressAt(this.ksvAnchorMs + raceMs - this.ksvAnchorRaceMs) -
-            ref.progressAt(this.ksvAnchorMs + this.lastRaceMs - this.ksvAnchorRaceMs);
-        // A shortcut join jumps the reference hundreds of metres in one sample;
-        // an unclamped jump would swamp the whole batch with one huge negative.
-        const refDelta = Math.max(-cap, Math.min(cap, rawDelta));
-        const extra = REWARD_PER_M * this.options.ksvTimeReward * (aiDelta - refDelta);
-        reward += extra;
-        this.ksvReward += extra;
-        this.ksvPaceOn = true;
+        let refDelta = 0, paceReady = false;
+        if (PACE_MODE === "pos") {
+          // Compare with the reference's speed at the same route progress, not at
+          // the same wall-clock time.  raceMs is not part of the observation, so
+          // the time-based term injected noise the critic could not explain.
+          if (routeProgress >= 0 && routeProgress <= ref.finishProgress) {
+            refDelta = Math.max(0, Math.min(cap, (ref.speedAt(routeProgress) / 3.6) * this.options.repeat * 0.016));
+            paceReady = true;
+          }
+        } else if (this.official || Number.isFinite(this.ksvAnchorMs)) {
+          const rawDelta = this.official
+            ? ref.progressAt(raceMs) - ref.progressAt(this.lastRaceMs)
+            : ref.progressAt(this.ksvAnchorMs + raceMs - this.ksvAnchorRaceMs) -
+              ref.progressAt(this.ksvAnchorMs + this.lastRaceMs - this.ksvAnchorRaceMs);
+          // A shortcut join jumps the reference hundreds of metres in one sample;
+          // an unclamped jump would swamp the whole batch with one huge negative.
+          refDelta = Math.max(-cap, Math.min(cap, rawDelta));
+          paceReady = true;
+        }
+        if (paceReady) {
+          const extra = REWARD_PER_M * this.options.ksvTimeReward * (aiDelta - refDelta);
+          reward += extra;
+          this.ksvReward += extra;
+          this.ksvPaceOn = true;
+        }
       }
       if (this.options.ksvRouteReward && aiDelta > 0 && routeProgress >= 0 &&
           routeProgress <= this.options.ksvReference.finishProgress) {
@@ -623,10 +658,14 @@ export class RlEnv {
     shaping += exceedShaping;
     reward += shaping;
     this.exceeding = exceeding;
-    reward += this.shortcutBonus;
+    const shortcutBonus = this.shortcutBonus;
     this.shortcutBonus = 0;
+    reward += shortcutBonus;
     if (this.options.checkpointReward) {
-      let checkpointReward = this.ksvReward + this.checkpointRewardDelta + shaping;
+      // checkpointReward replaces the base progress reward; carry over the
+      // penalties and the shortcut bonus so walls/rescues/shortcuts still teach.
+      let checkpointReward = this.ksvReward + this.checkpointRewardDelta + shaping -
+        penalty + shortcutBonus;
       this.checkpointRewardDelta = 0;
       if (this.env.done === "finished" && this.options.ksvReference && this.official) {
         checkpointReward += FINISH_BONUS + FINISH_TIME_WEIGHT *
@@ -639,7 +678,7 @@ export class RlEnv {
     // cost of the longest allowed episode, or stopping early would pay.
     if (TIME_PENALTY && this.official) reward -= TIME_PENALTY;
     this.potential = potential;
-    this.lastRouteDistance = routeDistance;
+    this.lastRouteDistance = routeProgress;
     this.lastRaceMs = raceMs;
     this.progress = potential - this.start;
     if (rescued) this.creepProgress = this.progress;
@@ -765,8 +804,9 @@ export class RlEnv {
     o[86] = st.drifting ? Math.max(0, 1 - Math.abs(st.slipAngle) / 0.8) : 0;
     const lineRef = LINE_OBS ? this.options.ksvReference : undefined;
     const routeNow = env.world.getRouteState(v);
-    const progressNow = routeNow.localDistance + Math.max(0, routeNow.lap - 1) *
-      (this.info.lapDistance ?? this.info.lapLength);
+    // Same cumulative progress the pace/reward code uses.  route.distance spans
+    // laps in an official race; practice is rebuilt from the section table.
+    const progressNow = this.routeProgressOf(routeNow);
     let li = 87;
     if (lineRef) {
       o[li++] = 1;

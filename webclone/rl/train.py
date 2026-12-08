@@ -768,6 +768,8 @@ def main():
                     help="steering choices: 4 allows left+right (default for new runs and --init); --resume/--race keep the saved model's heads")
     ap.add_argument("--init", default="",
                     help="start from the network in this file (another run's best.pt or last.pt); counters start at zero")
+    ap.add_argument("--reset-ret-norm", action="store_true",
+                    help="with --init/--resume: discard the saved return normalization (use after changing the reward recipe)")
     ap.add_argument("--race", action="store_true", help="only time a saved model: this run's best, or the file given with --init")
     ap.add_argument("--races", type=int, default=3, help="with --race: how many races, the first deterministic and the rest sampled")
     ap.add_argument("--eval-races", type=int, default=1,
@@ -856,6 +858,8 @@ def main():
 
     if args.resume_last and not args.resume:
         ap.error("--resume-last requires --resume")
+    if args.reset_ret_norm and not (args.init or args.resume):
+        ap.error("--reset-ret-norm requires --init or --resume")
     if args.repeat < 1:
         ap.error("--repeat must be at least 1")
     if args.pipeline < 1:
@@ -1056,7 +1060,8 @@ def main():
     if weights is not None:
         weights = observation_weights(weights, eval_env.obs_dim, expand=not args.resume)
     optim = torch.optim.Adam(policy.parameters(), lr=args.lr, eps=1e-5)
-    state = {"steps": 0, "rounds": 0, "best": None, "farthest_m": 0.0, "ret_var": 1.0, "ret_count": 1e-4}
+    state = {"steps": 0, "rounds": 0, "best": None, "farthest_m": 0.0,
+             "ret_mean": 0.0, "ret_var": 1.0, "ret_count": 1e-4}
 
     if args.race:
         if inference_threads != torch_threads:
@@ -1076,8 +1081,14 @@ def main():
     if args.init:
         ckpt = checkpoint
         policy.load_state_dict(weights)
-        # Keep the reward scale the network's value estimates were learned with.
-        state.update({key: ckpt["state"][key] for key in ("ret_var", "ret_count")})
+        # Keep the reward scale the network's value estimates were learned with,
+        # unless a new reward recipe makes the old return statistics meaningless.
+        if args.reset_ret_norm:
+            print("reset return normalization (ret_mean/ret_var/ret_count)", flush=True)
+        else:
+            state.update({key: ckpt["state"][key] for key in ("ret_var", "ret_count")
+                          if key in ckpt["state"]})
+            state["ret_mean"] = ckpt["state"].get("ret_mean", 0.0)
         print(f"started from {args.init}: {ckpt['state']['steps']} decisions, best race {ckpt['state']['best']} s", flush=True)
         if saved_heads != heads:
             print("expanded steering from 3 to 4 choices: original action IDs and deterministic choices preserved; left+right starts with low probability", flush=True)
@@ -1086,6 +1097,9 @@ def main():
         policy.load_state_dict(weights)
         optim.load_state_dict(ckpt["optim"])
         state.update(ckpt["state"])
+        if args.reset_ret_norm:
+            state.update({"ret_mean": 0.0, "ret_var": 1.0, "ret_count": 1e-4})
+            print("reset return normalization (ret_mean/ret_var/ret_count)", flush=True)
         print(f"resumed from {checkpoint_path.name} at {state['steps']} decisions, best={state['best']}", flush=True)
     (out / "config.json").write_text(json.dumps(vars(args), indent=1))
 
@@ -1329,9 +1343,16 @@ def main():
             reward, done = tail[:, 0].astype(np.float64), tail[:, 1]
             # Scale rewards by the running spread of discounted returns so value targets stay O(1).
             returns_acc = returns_acc * args.gamma + reward
-            batch_var, n = returns_acc.var(), B
-            total = state["ret_count"] + n
-            state["ret_var"] = (state["ret_var"] * state["ret_count"] + batch_var * n) / total
+            # Welford-style merge with the running mean.  The old update only
+            # averaged variances, which is biased whenever the new batch mean
+            # differs from the old one (the synchronized envs make that common).
+            batch_mean, batch_var, n = float(returns_acc.mean()), float(returns_acc.var()), B
+            old_count, old_mean = state["ret_count"], state.get("ret_mean", 0.0)
+            delta = batch_mean - old_mean
+            total = old_count + n
+            state["ret_mean"] = old_mean + delta * n / total
+            state["ret_var"] = (state["ret_var"] * old_count + batch_var * n +
+                                delta * delta * old_count * n / total) / total
             state["ret_count"] = total
             scaled = torch.from_numpy(reward / (state["ret_var"] ** 0.5 + 1e-8)).float().to(act_device)
             ended = np.nonzero(done)[0]
@@ -1509,6 +1530,7 @@ def main():
                     # Discard Adam's momentum from the degraded policy and reduce the update size.
                     reduced_lr = min(group["lr"] for group in optim.param_groups) * 0.5
                     optim = torch.optim.Adam(policy.parameters(), lr=reduced_lr, eps=1e-5)
+                    state["ret_mean"] = best_ckpt["state"].get("ret_mean", state.get("ret_mean", 0.0))
                     state["ret_var"] = best_ckpt["state"].get("ret_var", state["ret_var"])
                     state["ret_count"] = best_ckpt["state"].get("ret_count", state["ret_count"])
                     state["regression_evals"] = 0
