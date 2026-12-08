@@ -141,7 +141,9 @@ python -u train.py ... --race --init /abs/path/league1/best.pt --name race-check
 
 - [docs/106s-plateau-20261208.md](docs/106s-plateau-20261208.md) — 106 s 平台问题报告：诊断、代码修复、阶段 A 实测与阶段 B 方案
 - [results/20261208-stageA/](results/20261208-stageA/) — A1/A2/A3/control 的 config、progress.csv、训练日志和 106.05 s 对照 race
-- [results/20261208-stageB/](results/20261208-stageB/) — 专家线 line-only / 只开线观测的两组实测（均退化，含双进度轴说明）
+- [results/20261208-stageB/](results/20261208-stageB/) — 专家线 line-only / 只开线观测 / lr 1e-5 warmup 的实测（含混杂变量说明）
+- [results/20261208-pace/](results/20261208-pace/) — 修复后 pos vs time、102.5 s 专家目标的对照
+- [docs/bc-pretrain-plan.md](docs/bc-pretrain-plan.md) — 91.904 fingering 的 BC 预训练 + PPO 计划
 - [docs/setup.md](docs/setup.md) — 安装、资源、常见错误
 - [docs/training.md](docs/training.md) — 观测/动作/奖励/PPO/eval/league 细节
 - [docs/results.md](docs/results.md) — 本轮结果、逐代曲线、平台原因

@@ -2,12 +2,13 @@
 
 两组从 `league1-line-init.pt` 出发的专家线实验。`league1-line-init.pt` 由 `prepare_line_init.py` 生成：线归一化 0/1、actor/critic 线输入列清零；已验证 `KART_LINE_OBS=1` 时 `--race` 仍精确 106.05 s。
 
-## 结论
+## 结论（2026-12-08 修正）
 
-- **只开线观测就会退化**：`obsonly`（`ksv-time-reward=0`、`ksv-route-reward=0`）round 40 det 115.07 / median 110.56，round 80 116.75 / 116.75，碰撞 20→58。
-- **低 lr 也救不回来**：`warmup` 把 lr 降到 1e-5、参考奖励全关，round 40/80/120/160 的 det 仍是 116.14 / 112.77 / 114.61 / 120.64，碰撞升到 71。
-- 加专家 pace（`lineonly`，`ksv-time-reward=100`、route 0）round 40 det 113.66 / median 110.06，碰撞 29。
-- 线权重从 0 开始虽然保证了起点 106.05，但 PPO 在只有 checkpoint/pace 奖励时无法稳定学出有用的线特征；65 个新输入变成噪声，策略被推坏。当前配置不能继续，需要冻结线权重、监督式预训练或更小的输入/课程，而不是继续调 lr。
+- **`obsonly` / `warmup` 不是纯线观测实验**：它们的 config 里 `ksv_time_reward=0`，在 `checkpoint_reward=true` 下只剩过门 +5、冲线奖励和 wall/EX shaping，**没有 dense pace**。它们掉到 115–120 s 主要是失去速度激励，不能证明“65 维线观测本身有毒”。
+- `lineonly` 保留了 `ksv_time_reward=100`，但目标从 105.456 s 换成 91.888 s（差 14.2 s），修复后的 `pos` pace 几乎每步都是大额 `aiDelta - refDelta < 0`；round 3 `value_loss=0.0453`，是 `obsonly`（0.0086）的 5.3 倍，说明旧 Critic 被目标跨度冲坏。它是“线观测 + 14 s 跨度 + 零权重 Adam”三重混杂，也不是纯线观测实验。
+- `prepare_line_init.py` 的零权重初始化保住了 step 0 的 106.05；但 Adam 对零权重列会按 `g/sqrt(v)≈±lr` 迈步，微小梯度也能让 65×256 个线权重第一步走满 lr，这一点需要在后续 warmup 中显式处理（冻结或更小 lr 不够，最好监督预训练）。
+- 目前能确定的只有：**从 no-line 106 s 策略直接接 91.9 s 专家 pace + 线观测会退化**。线观测本身是否可用，必须用 `KART_LINE_OBS=0` 的同目标对照和 102–103 s 的渐进目标来隔离。
+- 下一步推荐：① 同 105.456 ghost，`KART_LINE_OBS=0`，`pos` vs `time`；② 把专家时间轴缩到 102–103 s 做 `pos` A/B；③ 用 91.904 fingering 做 BC 预训练 + PPO，而不是继续在 1.15 亿步 no-line checkpoint 上硬调。
 
 ## 运行列表
 
