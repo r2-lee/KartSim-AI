@@ -25,6 +25,26 @@
 
 **BC 开始前必须先决定边沿动作表示**（见文末“动作表示选项”）。在现有 5 头动作上继续 BC 会直接失败。
 
+## Step 1 原型结果（Held + Pulse）
+
+已实现 Held + Pulse（7 键 × 4 态，uint16）并接进 env-server `0x54`：
+
+- 专家指法通过 `0x54` 回放 **精确 91.904 s / 5744 ticks**；
+- 原 `0x53` 96 动作协议不变，`league1/best.pt` 回归仍 **106.05 s**；
+- 采集 5744 条 `(obs_152, state_7)`，`line obs flag=1.0`；
+- BC（152→256→256→28，逐头 CE）best val loss 0.163，逐头 val acc 0.88–1.0；
+- 闭环评估：pure BC **460/518 m 卡住**；progress-label DAgger **22 m**；
+  state-conditioned DAgger 最好 **1101 m**，继续迭代反而 615/443 m。
+
+结论：动作表示和专家回放链路正确，但 **一条专家轨迹上的 BC/DAgger-lite 无法闭环完赛**。
+下一步不是继续最近邻 DAgger，而是：
+1. 用专家 KSV/指法 + 横纵向扰动做真正的 `state -> action` 专家控制器，再 DAgger；
+2. 离线 RL（IQL/CQL/AWAC）在专家数据 + 环境奖励上训练；
+3. 更多 91.9–100 s 的专家轨迹；
+4. 或 BC 只做 actor/线权重初始化，再在 Held+Pulse 动作空间接 PPO（需要新的 28 logits 头）。
+
+完整数据见 [results/bc-prototype-20261208/](../results/bc-prototype-20261208/)。
+
 ## 输入
 
 | 文件 | 用途 |

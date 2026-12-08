@@ -145,6 +145,7 @@ python -u train.py ... --race --init /abs/path/league1/best.pt --name race-check
 - [results/20261208-pace/](results/20261208-pace/) — 修复后 pos vs time、102.5 s 专家目标的对照
 - [docs/bc-pretrain-plan.md](docs/bc-pretrain-plan.md) — 91.904 fingering 的 BC 预训练 + PPO 计划（含动作空间阻塞）
 - [results/bc-replay-20261208/](results/bc-replay-20261208/) — 专家指法 91.904 s 回放验证：edge dispatch 成功、5 头 held 状态失败
+- [results/bc-prototype-20261208/](results/bc-prototype-20261208/) — Held+Pulse + BC/DAgger 原型结果（回放 91.904 s，BC 闭环未完成）
 - [docs/setup.md](docs/setup.md) — 安装、资源、常见错误
 - [docs/training.md](docs/training.md) — 观测/动作/奖励/PPO/eval/league 细节
 - [docs/results.md](docs/results.md) — 本轮结果、逐代曲线、平台原因
