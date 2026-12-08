@@ -10,6 +10,21 @@
 
 14.2 s 的差距（245 km/h → 290 km/h）是入弯点、漂移节奏和资源循环的整体差异，不是局部调参能跨过的。手上有 91.904 s 的完整专家指法，最直接的破局点是 **行为克隆（BC）**：先用专家数据把网络训到能读专家线、会专家动作，再让 PPO 修正分布偏移和完赛稳定性。
 
+## Step 0 验证结果（2026-12-08）
+
+已用专家指法做回放验证，结论是 **现有 5 头 held 动作空间不能直接做 BC**：
+
+- `KartEnv` + `driveByEdges`（逐拍 dispatch edge、`dualBoost="assist"`、无 preStart 按键）精确复现 **91.904 s / 5744 ticks / progress 6910**。
+- 把每拍压成“最终 held 状态”再映射到 5 头动作，5744 拍后 **没有完赛，progress −96 m**。
+- 原因：指法在同一 16 ms 内经常有多次 down/up（EX/双喷/点按转向的边沿触发）；5 头动作只能表示最终按住，丢失 re-press。
+
+另外确认了两个训练/回放模式差异，并已在 env-server 加开关：
+
+- `KART_DUAL_BOOST=assist`：专家文件是 `dualBoostAuto=false`，训练环境默认 `auto`；
+- `KART_EXPERT_START=1`：官方起步不要 preStart 按住 up，才能和专家的无按键 reset 对齐。
+
+**BC 开始前必须先决定边沿动作表示**（见文末“动作表示选项”）。在现有 5 头动作上继续 BC 会直接失败。
+
 ## 输入
 
 | 文件 | 用途 |
@@ -59,6 +74,23 @@
    - 动作映射回放时间 ≈ 91.9 s；
    - BC checkpoint 能被 `train.py --race --init` 加载，obs 152 / heads [4,3,2,2,2]；
    - BC-only deterministic 时间 ≤100 s（目标）。
+
+## 动作表示选项
+
+现有 5 头 held 动作（96 组合）无法表示专家指法的同 tick re-press。可选：
+
+1. **边沿动作空间（推荐先做小原型）**
+   - 每 16 ms 输出 7 个键的 down/up 事件，共 14 个二值头（或每个键三态：none/down/up）。
+   - env-server 新增 action mode：按事件 dispatch 到 `KartEnv.acc.dispatch`，与 `driveByEdges` 一致。
+   - BC 直接学指法 edges；PPO 从零训练或先 BC。与现有 96 动作 checkpoint 不兼容。
+2. **8 ms 决策**
+   - 把 re-press 拆成连续两个 held 动作；物理仍 16 ms，env 需要半 tick 应用。
+   - 动作空间仍是 5 头，但决策频率翻倍，PPO 成本/时序都要改。
+3. **不做指法 BC**
+   - 继续用 KSV 状态/专家线奖励 + PPO，或换一个记录时就带 5 头动作的数据源。
+   - 本日已证明仅靠 no-line/专家线 PPO 微调停在 107–110。
+
+在选项 1/2 中选一个之前，不要投入 BC 训练。
 
 ## 风险
 

@@ -255,6 +255,10 @@ export interface RlOptions {
   wallPenalty?: number;
   /** Practice starts begin in mid-race conditions (moving, some gauge, up to two boosters in stock) instead of at rest. */
   flyingStart?: boolean;
+  /** Replay/BC: official resets start with no keys held during the countdown.
+   *  Expert fingerprints were recorded from a plain reset; the training default holds up,
+   *  which changes the GO state and makes an open-loop replay diverge. */
+  expertStart?: boolean;
   /** When set, practice starts use only this section (instead of a random one). Official starts are unaffected. */
   startSection?: number;
   /** Extra wall cost applied only when a collision touches one of these route sections. */
@@ -328,7 +332,8 @@ export class RlEnv {
   reset(forceOfficial?: boolean): Float32Array {
     const { rng } = this.options, { starts } = this.info;
     this.official = forceOfficial ?? (starts.length === 0 || rng() < this.options.officialProb);
-    if (this.official) this.env.reset(() => ({ left: false, right: false, up: true, down: false, drift: false, boost: false, exceed: false }));
+    if (this.official) this.env.reset(this.options.expertStart ? undefined :
+      () => ({ left: false, right: false, up: true, down: false, drift: false, boost: false, exceed: false }));
     else {
       // A pinned practice section narrows the pool to that section's start (if it has one).
       // No pin: identical to before. Pin to a section without a start: same random pool (safe fallback).

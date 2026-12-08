@@ -26,12 +26,13 @@ const rng = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imu
 
 const railConfig = await loadRailRegistry(track!);
 const trackId = track!.replace(/^.*[\\/]/, "").replace(/-track\.1s$/i, "");
+const dualBoost = process.env.KART_DUAL_BOOST === "assist" ? "assist" : "auto";
 const shared = new KartEnv({ track: track!, trackId,
   param: param!, laps: evalMode || finishAware ? Number(lapsArg ?? 2) : 1_000_000,
   kartItemId: Number(kartArg ?? 0), kartBuild: kartBuildArg || undefined, shortcutWalls: shortcutWallsArg === "1" && mode !== "eval",
   booster: raceBoosterArg === "1", speedGrade: Number(raceSpeedArg ?? 7), version: raceVersionArg || "国服",
   allowRouteSurfaces: (process.env.KART_EXPERIMENTAL_ROUTE_SURFACES ?? "").split(",").filter(Boolean), railConfig,
-  virtualWalls: virtualWallsArg || undefined });
+  virtualWalls: virtualWallsArg || undefined, dualBoost });
 const ksvReference = ksvReferenceArg
   ? new KsvReference(JSON.parse(readFileSync(ksvReferenceArg, "utf8")))
   : undefined;
@@ -51,6 +52,7 @@ const envs = Array.from({ length: N }, () => new RlEnv(shared, info,
     { repeat, maxSteps, officialProb: evalMode ? 1 : Number(officialArg ?? 0.25), rng, finishAware,
      gaugeReward: Number(gaugeArg ?? 0), flyingStart: flyingArg === "1", wallPenalty: wallArg === undefined ? undefined : Number(wallArg),
      startSection: Number(startSectionArg ?? -1) >= 0 ? Number(startSectionArg) : undefined,
+     expertStart: process.env.KART_EXPERT_START === "1",
      localWallPenalty: Number(localWallArg ?? 0), localSectionStart: Number(localStartArg ?? -1),
       localSectionEnd: Number(localEndArg ?? -1), wallSpeedPenalty: Number(wallSpeedArg ?? 0), finishDriftGuard: driftGuardArg !== "0",
       miniBoostReward: Number(miniBoostRewardArg ?? 0), lowSpeedExceedReward: Number(lowSpeedExceedRewardArg ?? 0),
