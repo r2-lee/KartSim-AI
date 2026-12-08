@@ -402,7 +402,10 @@ export class RlEnv {
     return this.obs;
   }
 
-  /** Cumulative route progress in metres.
+  /** Cumulative route progress in metres, on the section-length axis used by KSV references.
+   *
+   *  Do not confuse this with RlEnv.progress / episode_m, which accumulates gate chords
+   *  and is ~7422 m for two laps on village_R01; the KSV/line axis is ~6909.5 m.
    *
    *  An official race's route.distance already spans laps (completedDistance keeps
    *  growing across the lap counter), so use it directly.  Practice resets warp the
