@@ -1,6 +1,6 @@
 # KartSim AI 训练交接文档（2026-12-07 重写版）
 
-基准：**202 `ndsc@192.168.218.202` 上的 `/home/ndsc/KartSim/kart-train/webclone` 实际代码、配置、日志、checkpoint 与参考数据**。本文档取代本地旧版 handover；旧版中的成绩表、参考数据结论和 201 计划已按 202 的实测结果修正。
+基准：**202 `202 训练机` 上的 `/home/<user>/KartSim/kart-train/webclone` 实际代码、配置、日志、checkpoint 与参考数据**。本文档取代本地旧版 handover；旧版中的成绩表、参考数据结论和 201 计划已按 202 的实测结果修正。
 
 > 验证边界：本文基于 2026-12-07 的只读核对（SSH 读代码/日志/JSON/`.pt` 元数据），没有启动任何训练或 race。标「已验证」的条目来自代码或落盘文件；标「推断」的条目来自代码语义或日志趋势，未做运行时复现。
 >
@@ -43,8 +43,8 @@ AI 训练有两条完全不同的栈：
 
 ### 2.1 主机
 
-- `ndsc-PowerEdge-R740`，Linux 6.8.1-realtime，2× Xeon Silver 4214R（24C/48T），62 GiB RAM。
-- **无 GPU**。训练 venv：`/home/ndsc/KartSim/kart-train/.venv`，Python 3.12.3，torch 2.15.0+cpu，`cuda_available=false`。
+- `202 训练机`，Linux 6.8.1-realtime，2× Xeon Silver 4214R（24C/48T），62 GiB RAM。
+- **无 GPU**。训练 venv：`/home/<user>/KartSim/kart-train/.venv`，Python 3.12.3，torch 2.15.0+cpu，`cuda_available=false`。
 - farm worker 版本 7，自动并行设置 4 个 slot（`max(1,min(4,48//4,64005//6000))`）。
 
 ### 2.2 常驻服务（核对时）
@@ -74,7 +74,7 @@ panel / CLI
 - hub 的 job 名只允许 `^[A-Za-z0-9_.-]{1,64}$`；worker 用 `[python, '-u', 'train.py', *args, '--name', job]` 启动，cwd 是 `<slot>/pack`，stdout/stderr 进 `runs/<job>/log.txt`。
 - slot 布局：index 0→`farm/local-worker/pack`，1→`farm/local-worker/slot-2/pack`，2→`slot-3/pack`，3→`slot-4/pack`；当前只有 slot-1/2/3。每个 slot 有独立 pack 副本和独立 `runs/<job>`；权威结果由 worker 上传到 `farm/state/runs/<job>/`。
 - **`farm/pack` 才是 hub 打包给 worker 的包**；`farm/local-worker/pack` 是 slot-1 加手工文件。旧文档把 `local-worker/pack` 叫“master pack”是错的。
-- 绝对路径 `/home/ndsc/KartSim/kart-train/webclone/farm/local-worker/pack/...` 只在 202 本地 worker 成立，不能用于 201 或远程 slot。可移植做法是 `farm.py keep JOB` 把结果复制成 `farm/pack/JOB.pt`，再 `--init JOB.pt`。
+- 绝对路径 `/home/<user>/KartSim/kart-train/webclone/farm/local-worker/pack/...` 只在 202 本地 worker 成立，不能用于 201 或远程 slot。可移植做法是 `farm.py keep JOB` 把结果复制成 `farm/pack/JOB.pt`，再 `--init JOB.pt`。
 
 ### 2.4 默认训练规模
 
@@ -227,7 +227,7 @@ checkpoint 模式（`--checkpoint-reward`）：
 - 这个 2-sample 签名是 `ksv-route.mjs` 的 `t` vs `time` bug 造成的：解码字段是 `time`（0.1 s 单位），输出 map 成 `{t: s.time}`；`ksv_reference.py` 读 `stamp.get('time',0)`，所有时间变 0，samples 只剩起点/终点，line 退化成直线。
 - **影响**：line / mix6 / allstart / ksv 等任务的 65 维“线观测”全部来自这条直线；line 从 100.080 到 98.416 是真实实验现象，但不能归因于“91.9 参考线有效”——**真正的 920 点线从未参与训练**。旧文档 §2.2/§10 的“训练/评估是真实线感知”不成立。
 - **修法（2026-12-07 已执行）**：
-  - 已把 state 的 920 点版本复制进 `farm/pack`、`farm/local-worker/pack`、`slot-2/pack`、`slot-3/pack`，并用 sha256 校验一致；旧 2-sample 副本备份在 `/home/ndsc/kartsim-refs/backups/20261207-degenerate-refs/`。
+  - 已把 state 的 920 点版本复制进 `farm/pack`、`farm/local-worker/pack`、`slot-2/pack`、`slot-3/pack`，并用 sha256 校验一致；旧 2-sample 副本备份在 `/home/<user>/kartsim-refs/backups/20261207-degenerate-refs/`。
   - 已新增 `rl/check_ksv_references.py`：扫描 state/pack/slots；67a 要求 `samples>=900`、`firstMoveMs>0`；`e5f1b1646f44` 标记为已知弃用 WARN。
   - 已在 `rl/newmap.py` 的 `cmd_custom` 和 `rl/train.py` 的 `--ksv-reference` 加载处加硬拦截：`samples<=2` 直接拒绝；67a 还要求 `samples>=900` 且 `firstMoveMs>0`。
   - 开训前仍应运行 `python3 rl/check_ksv_references.py`，并抽查 line 中段点到弦的距离。
@@ -260,7 +260,7 @@ checkpoint 模式（`--checkpoint-reward`）：
 
 ### 5.5 201：只有 GPU 可用
 
-- 201：`lxy@192.168.218.201`，Arch Linux，i9-13900KF（24C/32T），31 GiB，RTX 3070 8 GB，Python 3.14.10，Node 26.13.1，**没有 torch、没有 `/home/lxy/KartSim`、没有 nvcc**；`/home` 54 GB 可用；202-201 是 1 GbE。
+- 201：`201 训练机`，Arch Linux，i9-13900KF（24C/32T），31 GiB，RTX 3070 8 GB，Python 3.14.10，Node 26.13.1，**没有 torch、没有 `/home/<user>/KartSim`、没有 nvcc**；`/home` 54 GB 可用；202-201 是 1 GbE。
 - **用户约束：201 的 CPU 还有别的重要任务，只有 GPU 空闲。** 因此：
   - 不要把 env/物理/整机训练放到 201；不要在 201 上跑 `--sim-for` 的 env helper。
   - 唯一可考虑的是 **201 作为 learner**：`train.py --device cuda --remote-workers N` 在 201 上只做网络更新；202 作为 env helper：`train.py --sim-for 201:8793 --sim-workers N`，物理仍在 202 CPU。
@@ -282,7 +282,7 @@ checkpoint 模式（`--checkpoint-reward`）：
 ### 训练代码（202）
 
 ```text
-/home/ndsc/KartSim/kart-train/webclone/
+/home/<user>/KartSim/kart-train/webclone/
   bench/kartrl.ts              # RlEnv：152 观测、奖励、official/practice reset
   bench/kartenv.ts             # KartEnv：物理、倒计时/preStart、step/obs
   bench/env-server.ts          # KRL1 二进制 env server（obsDim=152 写死）
@@ -308,14 +308,14 @@ checkpoint 模式（`--checkpoint-reward`）：
 ### 运行数据
 
 ```text
-/home/ndsc/KartSim/kart-train/webclone/farm/state/hub.json          # 16 个 job 的权威状态
-/home/ndsc/KartSim/kart-train/webclone/farm/state/runs/<job>/       # log/config/best/last/eval/farthest/records
-/home/ndsc/KartSim/kart-train/webclone/farm/state/ksv-references/   # 67a 920 点正确版、e5f1 旧版
-/home/ndsc/KartSim/kart-train/webclone/farm/pack/                   # hub 打包给 worker 的包
-/home/ndsc/KartSim/kart-train/webclone/farm/local-worker/pack/      # slot-1 + 手工文件（line-best.pt 98.816、ksv-ref-checkpoints.json）
-/home/ndsc/KartSim/kart-train/webclone/farm/local-worker/slot-2/pack/
-/home/ndsc/KartSim/kart-train/webclone/farm/local-worker/slot-3/pack/
-/home/ndsc/kartsim-refs/                                            # ref-1636-91904.ksv、village_R01-checkpoints.json、line-91904.json、91.904 fingering
+/home/<user>/KartSim/kart-train/webclone/farm/state/hub.json          # 16 个 job 的权威状态
+/home/<user>/KartSim/kart-train/webclone/farm/state/runs/<job>/       # log/config/best/last/eval/farthest/records
+/home/<user>/KartSim/kart-train/webclone/farm/state/ksv-references/   # 67a 920 点正确版、e5f1 旧版
+/home/<user>/KartSim/kart-train/webclone/farm/pack/                   # hub 打包给 worker 的包
+/home/<user>/KartSim/kart-train/webclone/farm/local-worker/pack/      # slot-1 + 手工文件（line-best.pt 98.816、ksv-ref-checkpoints.json）
+/home/<user>/KartSim/kart-train/webclone/farm/local-worker/slot-2/pack/
+/home/<user>/KartSim/kart-train/webclone/farm/local-worker/slot-3/pack/
+/home/<user>/kartsim-refs/                                            # ref-1636-91904.ksv、village_R01-checkpoints.json、line-91904.json、91.904 fingering
 ```
 
 ### 参考/检查点
@@ -324,16 +324,16 @@ checkpoint 模式（`--checkpoint-reward`）：
 - 退化参考（pack/slots，2/3456）：**不要用** `farm/pack/ksv-ref-67a747ad5c82.json`、`local-worker/pack/...`、`slot-2/...`、`slot-3/...`
 - 旧版 s3 参考（2 samples）：`farm/state/ksv-references/e5f1b1646f44.json`，**不要用**
 - 检查点参考（123/123，时间轴待修）：`farm/local-worker/pack/ksv-ref-checkpoints.json`
-- 诊断表（61 gate）：`/home/ndsc/kartsim-refs/village_R01-checkpoints.json`
-- 91.904 指法：`/home/ndsc/kartsim-refs/village_R01_k1636_v56-ZeroHit_91.904_fingering.json`（5744 ticks × 16 ms；`finishedMs=91904`）
-- 91.904 KSV：`/home/ndsc/kartsim-refs/ref-1636-91904.ksv`（header `bestTimeMs=91888`；与轨迹差一个 16 ms tick）
+- 诊断表（61 gate）：`/home/<user>/kartsim-refs/village_R01-checkpoints.json`
+- 91.904 指法：`/home/<user>/kartsim-refs/village_R01_k1636_v56-ZeroHit_91.904_fingering.json`（5744 ticks × 16 ms；`finishedMs=91904`）
+- 91.904 KSV：`/home/<user>/kartsim-refs/ref-1636-91904.ksv`（header `bestTimeMs=91888`；与轨迹差一个 16 ms tick）
 - 权威 best：`farm/state/runs/village_R01-x-k1636-line/best.pt`（98.416，round 1320）
 - **不要用** `farm/pack/line-best.pt` 当 98.416；它是 line round 480 的 98.816 快照
 
 ### 面板/隧道
 
 - 202 面板：`http://127.0.0.1:8890/`（SSH 隧道）
-- 隧道：`ssh -N -L 8890:127.0.0.1:8890 ndsc@192.168.218.202`
+- 隧道：`ssh -N -L 8890:127.0.0.1:8890 202 训练机`
 - 离线驾驶页：`http://127.0.0.1:8895/`（需要 `-L 8895:127.0.0.1:8895`）
 - worker dashboard：`http://<202>:8892/`
 
@@ -345,37 +345,37 @@ checkpoint 模式（`--checkpoint-reward`）：
 
 ```bash
 # 1) 没有 active job
-ssh ndsc@202 'pgrep -af "train.py|env-server" || true'
-ssh ndsc@202 'python3 - <<PY
+ssh <user>@202 'pgrep -af "train.py|env-server" || true'
+ssh <user>@202 'python3 - <<PY
 import json
-h=json.load(open("/home/ndsc/KartSim/kart-train/webclone/farm/state/hub.json"))
+h=json.load(open("/home/<user>/KartSim/kart-train/webclone/farm/state/hub.json"))
 print({k:v.get("status") for k,v in h.get("jobs",{}).items()})
 PY'
 
 # 2) 参考文件检查（每个 pack/slot 都要跑）
-ssh ndsc@202 'python3 - <<PY'
+ssh <user>@202 'python3 - <<PY'
 import json,glob
-for p in glob.glob("/home/ndsc/KartSim/kart-train/webclone/farm/**/ksv-ref-*.json", recursive=True):
+for p in glob.glob("/home/<user>/KartSim/kart-train/webclone/farm/**/ksv-ref-*.json", recursive=True):
     d=json.load(open(p))
     print(p, "samples=",len(d.get("samples",[])), "firstMoveMs=",d.get("firstMoveMs"))
 PY'
 # 期望：samples >= 900，firstMoveMs > 0；2 samples 的副本全部替换
 
 # 2.5) 运行 preflight（推荐；e5f1 会显示 WARN，67a 必须 OK）
-ssh ndsc@202 'cd /home/ndsc/KartSim/kart-train/webclone && python3 rl/check_ksv_references.py'
+ssh <user>@202 'cd /home/<user>/KartSim/kart-train/webclone && python3 rl/check_ksv_references.py'
 
 # 3) 权威 best 确认
-ssh ndsc@202 'ls -l /home/ndsc/KartSim/kart-train/webclone/farm/state/runs/village_R01-x-k1636-line/best.pt'
+ssh <user>@202 'ls -l /home/<user>/KartSim/kart-train/webclone/farm/state/runs/village_R01-x-k1636-line/best.pt'
 ```
 
 ### 7.2 提交/停止（farm）
 
 ```bash
 # 提交（示例；实际参数按 newmap.py 生成的为准）
-ssh ndsc@202 'cd /home/ndsc/KartSim/kart-train/webclone/farm && python3 farm.py submit ndsc-PowerEdge-R740 JOB -- <train.py args>'
+ssh <user>@202 'cd /home/<user>/KartSim/kart-train/webclone/farm && python3 farm.py submit 202 训练机 JOB -- <train.py args>'
 
 # 保留某个 job 的 best 到 farm/pack（可移植的 --init 源）
-ssh ndsc@202 'cd /home/ndsc/KartSim/kart-train/webclone/farm && python3 farm.py keep JOB'
+ssh <user>@202 'cd /home/<user>/KartSim/kart-train/webclone/farm && python3 farm.py keep JOB'
 ```
 
 - 停止：panel 的停止操作或 hub 的 stop 命令；STOP sentinel 在 `<slot>/pack/runs/<job>/STOP`。
@@ -529,7 +529,7 @@ ssh ndsc@202 'cd /home/ndsc/KartSim/kart-train/webclone/farm && python3 farm.py 
 
 ### 12.4 201 GPU 测试
 
-- 201：RTX 3070 8GB；venv `/home/lxy/kartsim-gpu-test/venv`；torch **2.11.0+cu128**、CUDA 12.8、numpy **2.5.5**；`cuda.is_available()=True`；4096² matmul 42.75ms；小训练步正常。
+- 201：RTX 3070 8GB；venv `/home/<user>/kartsim-gpu-test/venv`；torch **2.11.0+cu128**、CUDA 12.8、numpy **2.5.5**；`cuda.is_available()=True`；4096² matmul 42.75ms；小训练步正常。
 - 两机：201 `train.py --device cuda --remote-workers 1`，202 `--sim-for` 起 1 个 32-env env-server；连接正常；fps 2.3–3.9k；**sim 92–93%、update 1%、GPU 利用率 1–2%**。
 - 结论：GPU 可用，但当前任务被 CPU 物理/网络主导；201 CPU 有其他重要任务，当前不用于训练。201 的项目/pack 已复制，venv 保留。
 
@@ -545,7 +545,7 @@ ssh ndsc@202 'cd /home/ndsc/KartSim/kart-train/webclone/farm && python3 farm.py 
 ### 12.6 监控/操作
 
 ```bash
-ROOT=/home/ndsc/KartSim/kart-train
+ROOT=/home/<user>/KartSim/kart-train
 tail -f $ROOT/selfdrive/phase3-train.log
 tail -f $ROOT/selfdrive/pack/runs/selfdrive3/progress.csv
 pgrep -af "train.py.*selfdrive3"
@@ -556,8 +556,8 @@ touch $ROOT/selfdrive/pack/runs/selfdrive3/STOP
 当前固定线命令（`selfdrive3`）：
 
 ```bash
-cd /home/ndsc/KartSim/kart-train/selfdrive/pack
-PATH=/home/ndsc/node/bin:$PATH /home/ndsc/KartSim/kart-train/.venv/bin/python -u train.py \
+cd /home/<user>/KartSim/kart-train/selfdrive/pack
+PATH=/home/<user>/node/bin:$PATH /home/<user>/KartSim/kart-train/.venv/bin/python -u train.py \
   --map village_R01 --laps 2 --rules 5 --workers 24 --envs 8 --pipeline 2 \
   --repeat 2 --episode-steps 4000 --official 0.5 --finish-aware --kart 1636 \
   --mode 个人 --speed-version 国服 --speed-tier 标准 \

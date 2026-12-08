@@ -3,7 +3,7 @@
 
 Example:
   python bc_race.py --checkpoint selfdrive/bc-dataset/bc-expert.pt \
-      --reference /home/ndsc/kartsim-refs/ksv-ref-checkpoints.rebuilt-20261207.json
+      --reference /home/<user>/kartsim-refs/ksv-ref-checkpoints.rebuilt-20261207.json
 """
 from __future__ import annotations
 

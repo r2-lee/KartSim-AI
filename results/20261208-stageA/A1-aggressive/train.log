@@ -1,5 +1,5 @@
 reset return normalization (ret_mean/ret_var/ret_count)
-started from /home/ndsc/KartSim/kart-train/selfdrive/pack/runs/league1/best.pt: 98959360 decisions, best race 106.46399688720703 s
+started from /home/<user>/KartSim/kart-train/selfdrive/pack/runs/league1/best.pt: 98959360 decisions, best race 106.46399688720703 s
 map=village_R01 track=village_R01-track.1s lapLength=3711 m envs=160 obsDim=152 device=cpu decision=32 ms race=个人 · 国服 · 标准 actions=96 heads=[4, 3, 2, 2, 2] threads=12 inferenceThreads=2 pipeline=2 remoteWorkers=0
 round    1 decisions=  0.04M fps= 11793 speed=190.3 km/h episode=  160 m fell=0.00 stalled=0.00 entropy=1.96 kl=0.0037 | sim=25% update=40%
 round    2 decisions=  0.08M fps= 12474 speed=215.1 km/h episode=  666 m fell=0.00 stalled=0.00 entropy=1.95 kl=0.0031 | sim=24% update=42%
@@ -42,19 +42,19 @@ round   38 decisions=  1.56M fps= 13871 speed=241.9 km/h episode= 6294 m fell=0.
 round   39 decisions=  1.60M fps= 14273 speed=240.2 km/h episode= 4346 m fell=0.00 stalled=0.04 entropy=1.79 kl=0.0027 | sim=22% update=45%
 EVAL round=40 starting
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.pending-40.ksv (109.664 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.pending-40.ksv (109.664 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-40-0.ksv (109.552 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-40-0.ksv (109.552 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-40-1.ksv (109.584 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-40-1.ksv (109.584 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-40-2.ksv (108.640 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-40-2.ksv (108.640 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-40-3.ksv (109.536 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-40-3.ksv (109.536 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
 round   40 decisions=  1.64M fps= 15040 speed=242.7 km/h episode= 5933 m fell=0.00 stalled=0.00 entropy=1.78 kl=0.0031 | sim=21% update=47%
@@ -102,19 +102,19 @@ round   78 decisions=  3.19M fps= 14114 speed=241.2 km/h episode= 4996 m fell=0.
 round   79 decisions=  3.24M fps= 13823 speed=241.5 km/h episode= 5430 m fell=0.00 stalled=0.00 entropy=1.65 kl=0.0024 | sim=23% update=46%
 EVAL round=80 starting
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.pending-80.ksv (112.048 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.pending-80.ksv (112.048 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-80-0.ksv (109.840 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-80-0.ksv (109.840 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-80-1.ksv (109.408 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-80-1.ksv (109.408 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-80-2.ksv (109.008 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-80-2.ksv (109.008 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-80-3.ksv (107.776 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-stageA/records/.sample-80-3.ksv (107.776 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
 round   80 decisions=  3.28M fps= 14668 speed=240.5 km/h episode= 4706 m fell=0.00 stalled=0.00 entropy=1.65 kl=0.0025 | sim=23% update=46%

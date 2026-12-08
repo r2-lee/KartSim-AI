@@ -74,7 +74,7 @@
  "shortcut_practice": 0.0,
  "shortcut_walls": false,
  "equal_branch_progress": false,
- "ksv_reference": "/home/ndsc/KartSim/kart-train/selfdrive/ghosts/ghost-20261207-224530.json",
+ "ksv_reference": "/home/<user>/KartSim/kart-train/selfdrive/ghosts/ghost-20261207-224530.json",
  "ksv_time_reward": 100.0,
  "ksv_route_reward": 0.0,
  "checkpoint_reward": true,

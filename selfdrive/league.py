@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PACK = ROOT / "webclone" / "rl"
 # Python that runs train.py; defaults to the interpreter running this script.
 PY = Path(os.environ.get("KART_PYTHON") or sys.executable)
-# Optional folder that holds the `node` binary (it was /home/ndsc/node/bin on 202).
+# Optional folder that holds the `node` binary (it was /home/<user>/node/bin on 202).
 NODE = os.environ.get("KART_NODE_DIR", "")
 GHOSTS = ROOT / "selfdrive" / "ghosts"
 NAME = os.environ.get("KART_LEAGUE_NAME", "league2")

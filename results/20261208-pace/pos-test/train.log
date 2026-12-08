@@ -1,4 +1,4 @@
-started from /home/ndsc/KartSim/kart-train/selfdrive/pack/runs/league1/best.pt: 98959360 decisions, best race 106.46399688720703 s
+started from /home/<user>/KartSim/kart-train/selfdrive/pack/runs/league1/best.pt: 98959360 decisions, best race 106.46399688720703 s
 map=village_R01 track=village_R01-track.1s lapLength=3711 m envs=160 obsDim=152 device=cpu decision=32 ms race=个人 · 国服 · 标准 actions=96 heads=[4, 3, 2, 2, 2] threads=12 inferenceThreads=2 pipeline=2 remoteWorkers=0
 round    1 decisions=  0.04M fps= 12294 speed=  0.0 km/h episode=    0 m fell=0.00 stalled=0.00 entropy=1.98 kl=0.0032 | sim=24% update=40%
 round    2 decisions=  0.08M fps= 13086 speed=  0.0 km/h episode=    0 m fell=0.00 stalled=0.00 entropy=1.90 kl=0.0014 | sim=26% update=39%
@@ -41,19 +41,19 @@ round   38 decisions=  1.56M fps= 14842 speed=  0.0 km/h episode=    0 m fell=0.
 round   39 decisions=  1.60M fps= 14898 speed=  0.0 km/h episode=    0 m fell=0.00 stalled=0.00 entropy=1.89 kl=0.0013 | sim=21% update=45%
 EVAL round=40 starting
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.pending-40.ksv (110.288 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.pending-40.ksv (110.288 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-40-0.ksv (108.768 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-40-0.ksv (108.768 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-40-1.ksv (108.048 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-40-1.ksv (108.048 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-40-2.ksv (109.248 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-40-2.ksv (109.248 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-40-3.ksv (108.896 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-40-3.ksv (108.896 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
 round   40 decisions=  1.64M fps= 14732 speed=247.4 km/h episode= 7422 m fell=0.00 stalled=0.00 entropy=1.94 kl=0.0010 | sim=26% update=43%
@@ -101,19 +101,19 @@ round   78 decisions=  3.19M fps= 14916 speed=  0.0 km/h episode=    0 m fell=0.
 round   79 decisions=  3.24M fps= 14774 speed=248.1 km/h episode= 7391 m fell=0.00 stalled=0.04 entropy=1.95 kl=0.0017 | sim=24% update=44%
 EVAL round=80 starting
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.pending-80.ksv (110.112 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.pending-80.ksv (110.112 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-80-0.ksv (108.048 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-80-0.ksv (108.048 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-80-1.ksv (108.320 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-80-1.ksv (108.320 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-80-2.ksv (107.872 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-80-2.ksv (107.872 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-80-3.ksv (109.424 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-80-3.ksv (109.424 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
 round   80 decisions=  3.28M fps= 14346 speed=246.6 km/h episode= 7422 m fell=0.00 stalled=0.00 entropy=1.97 kl=0.0013 | sim=26% update=42%
@@ -161,19 +161,19 @@ round  118 decisions=  4.83M fps= 14959 speed=248.9 km/h episode= 7422 m fell=0.
 round  119 decisions=  4.87M fps= 14067 speed=247.7 km/h episode= 7422 m fell=0.00 stalled=0.00 entropy=1.96 kl=0.0015 | sim=24% update=42%
 EVAL round=120 starting
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.pending-120.ksv (106.048 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.pending-120.ksv (106.048 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-120-0.ksv (106.016 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-120-0.ksv (106.016 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-120-1.ksv (108.704 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-120-1.ksv (108.704 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-120-2.ksv (106.928 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-120-2.ksv (106.928 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-120-3.ksv (106.144 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-pos-test/records/.sample-120-3.ksv (106.144 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
 round  120 decisions=  4.92M fps= 14776 speed=246.9 km/h episode= 7422 m fell=0.00 stalled=0.00 entropy=1.93 kl=0.0015 | sim=25% update=43%

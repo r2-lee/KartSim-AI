@@ -1,6 +1,6 @@
 # 训练方法
 
-本文是 2026-12-07 轮次的训练配方与实现细节，数据来自 202（`ndsc@192.168.218.202`）上的实际代码、日志和 checkpoint。完整背景见根目录 [HANDOVER_AI_TRAINING.md](../HANDOVER_AI_TRAINING.md)。
+本文是 2026-12-07 轮次的训练配方与实现细节，数据来自 202（`202 训练机`）上的实际代码、日志和 checkpoint。完整背景见根目录 [HANDOVER_AI_TRAINING.md](../HANDOVER_AI_TRAINING.md)。
 
 ## 1. 运行链路
 

@@ -1,4 +1,4 @@
-started from /home/ndsc/KartSim/kart-train/selfdrive/pack/runs/league1/best.pt: 98959360 decisions, best race 106.46399688720703 s
+started from /home/<user>/KartSim/kart-train/selfdrive/pack/runs/league1/best.pt: 98959360 decisions, best race 106.46399688720703 s
 map=village_R01 track=village_R01-track.1s lapLength=3711 m envs=160 obsDim=152 device=cpu decision=32 ms race=个人 · 国服 · 标准 actions=96 heads=[4, 3, 2, 2, 2] threads=12 inferenceThreads=2 pipeline=2 remoteWorkers=0
 round    1 decisions=  0.04M fps= 12191 speed=  0.0 km/h episode=    0 m fell=0.00 stalled=0.00 entropy=1.98 kl=0.0025 | sim=25% update=40%
 round    2 decisions=  0.08M fps= 12657 speed=  0.0 km/h episode=    0 m fell=0.00 stalled=0.00 entropy=1.89 kl=0.0023 | sim=24% update=40%
@@ -41,19 +41,19 @@ round   38 decisions=  1.56M fps= 14845 speed=  0.0 km/h episode=    0 m fell=0.
 round   39 decisions=  1.60M fps= 14349 speed=250.8 km/h episode= 7422 m fell=0.00 stalled=0.00 entropy=1.87 kl=0.0016 | sim=23% update=45%
 EVAL round=40 starting
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-control/records/.pending-40.ksv (107.248 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-control/records/.pending-40.ksv (107.248 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-40-0.ksv (109.440 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-40-0.ksv (109.440 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-40-1.ksv (109.344 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-40-1.ksv (109.344 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-40-2.ksv (109.680 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-40-2.ksv (109.680 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-40-3.ksv (107.904 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-40-3.ksv (107.904 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
 round   40 decisions=  1.64M fps= 13928 speed=246.9 km/h episode= 7422 m fell=0.00 stalled=0.00 entropy=1.93 kl=0.0017 | sim=25% update=45%
@@ -101,16 +101,16 @@ round   78 decisions=  3.19M fps= 14265 speed=  0.0 km/h episode=    0 m fell=0.
 round   79 decisions=  3.24M fps= 13642 speed=247.9 km/h episode= 7422 m fell=0.00 stalled=0.00 entropy=1.88 kl=0.0014 | sim=20% update=47%
 EVAL round=80 starting
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-control/records/.pending-80.ksv (107.152 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-control/records/.pending-80.ksv (107.152 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-80-0.ksv (114.416 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-80-0.ksv (114.416 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-80-1.ksv (109.600 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-80-1.ksv (109.600 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
-RESULT ghost saved: /home/ndsc/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-80-2.ksv (108.112 s)
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/fix-control/records/.sample-80-2.ksv (108.112 s)
 RESULT ghost outcome: finished
 RESULT shortcutEntries=none
 RESULT shortcutEntries=none

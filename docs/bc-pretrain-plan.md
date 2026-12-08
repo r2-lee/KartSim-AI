@@ -49,9 +49,9 @@
 
 | 文件 | 用途 |
 |---|---|
-| `/home/ndsc/kartsim-refs/village_R01_k1636_v56-ZeroHit_91.904_fingering.json` | 专家按键/指法（16 ms 粒度） |
-| `/home/ndsc/kartsim-refs/ref-1636-91904.ksv` | 同一场的 KSV，用来核对回放位置/时间 |
-| `/home/ndsc/kartsim-refs/ksv-ref-checkpoints.rebuilt-20261207.json` | `kart-ksv-reference-v1`，920 samples / 3456 line / 91.888 s，作为 `LINE_OBS=1` 的固定线 |
+| `/home/<user>/kartsim-refs/village_R01_k1636_v56-ZeroHit_91.904_fingering.json` | 专家按键/指法（16 ms 粒度） |
+| `/home/<user>/kartsim-refs/ref-1636-91904.ksv` | 同一场的 KSV，用来核对回放位置/时间 |
+| `/home/<user>/kartsim-refs/ksv-ref-checkpoints.rebuilt-20261207.json` | `kart-ksv-reference-v1`，920 samples / 3456 line / 91.888 s，作为 `LINE_OBS=1` 的固定线 |
 | `webclone/rl/fingering.py` / `fingering_sim.py` | 指法解析与回放验证 |
 | `webclone/bench/kartrl.ts` | `LINE_OBS=1` 的观测与 `routeProgressOf` |
 

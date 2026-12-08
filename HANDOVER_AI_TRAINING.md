@@ -2,7 +2,7 @@
 
 > 本文件是 2026-12-07 完整版的增补版：**先读下面的 A 节（2026-12-09 最新状态）**，§0–§10 保留为 2026-12-07 的历史记录。
 > 2026-12-07 旧版保留为 `docs/legacy-handover-20261207.md`。
-> 基准：**202 `ndsc@192.168.218.202` 上的 `/home/ndsc/KartSim/kart-train`（webclone / selfdrive / farm）实际代码、配置、日志、checkpoint 与参考数据**；代码镜像在 `github.com/r2-lee/KartSim-AI`。
+> 基准：**202 `202 训练机` 上的 `/home/<user>/KartSim/kart-train`（webclone / selfdrive / farm）实际代码、配置、日志、checkpoint 与参考数据**；代码镜像在 `github.com/r2-lee/KartSim-AI`。
 > 状态（2026-12-09）：**所有训练已停止**，没有 `train.py` / `env-server` / `league.py` 进程。当前最好 deterministic 仍是 **106.05 s**（`league1/best.pt`）；5 场中位 106.46 s；单场 105.248 s。2026-12-08/09 的修复与实验证明 no-line 路线到顶，Held+Pulse/BC/DAgger/IQL 仍未产出能完赛的新策略。
 
 ---
@@ -19,7 +19,7 @@
 ### A.2 代码与仓库
 
 - 仓库：`https://github.com/r2-lee/KartSim-AI`（MIT，`LICENSE`）。
-- 远端：`ssh://git@ssh.github.com:443/r2-lee/KartSim-AI.git`（本机 22 端口被网络断开，改走 443；deploy key `C:/Users/lxy/.ssh/id_ed25519_kartsim_ai`）。
+- 远端：`ssh://git@ssh.github.com:443/r2-lee/KartSim-AI.git`（本机 22 端口被网络断开，改走 443；deploy key `本机 deploy key（路径不公开）`）。
 - 关键提交（历史顺序）：
   - `371d0ad`：线观测/checkpoint 惩罚/position pace/league 续训；
   - `7599d3e`：`ret_var` 冷启动修复；
@@ -49,7 +49,7 @@
 
 - **A1/A2 的 pos 实验无效**：`ksv-reference.ts` 单位 Bug 让 pos 的 `refDelta≈0`，dense pace 退化成纯距离奖励；`ret_var=777567` 是坏奖励的虚高值，不能再用。
 - **`episode_m=7422` 和参考 `finishProgress=6909.5` 是两个进度轴**：前者是 RlEnv 的 chord 轴，后者是 section-length 轴（`village_R01-sections.json` 61 段总和 3454.97 m/lap，两圈 6909.9 m）。不是缺 512 m、不是捷径/投影错误，不能直接相减。
-- **`--reset-ret-norm` 不能硬重置成 1.0**：旧 checkpoint `ret_var=27,283`，新配方实测 ~777,567；硬重置会让前 40 轮梯度放大上百倍（A1 det 109.66）。用 `--ret-var-init` 或保留旧方差先验。
+- **`--reset-ret-norm` 不能硬重置成 1.0**：旧 checkpoint `ret_var=27,283`；硬重置会让前 40 轮梯度放大上百倍（A1 det 109.66）。用 `--ret-var-init`（需用修复后的新配方短跑实测）或保留旧方差先验，不要沿用历史坏 pos 的 777567。
 - **专家回放需要 `dualBoost=assist` + 无 preStart 按键**：训练环境默认 `dualBoost=auto`，且官方 reset 在倒计时按住 up；专家指法是 `dualBoostAuto=false`、无按键 reset，直接用训练默认会早退。
 
 ### A.4 阶段 A：混合重置与奖励修复（结果）
@@ -59,7 +59,7 @@
 | run | 配置 | round 40 det/median | round 80 det/median | `episode_m=0` |
 |---|---|---:|---:|---:|
 | A1 | official 0.35+flying，lr 1e-4，pos（坏），reset=1.0 | 109.66 / 109.55 | 112.05 / 109.41 | 0.0% |
-| A2 | A1 + `--ret-var-init 777567` | 112.35 / 111.62 | — | 0.0% |
+| A2 | A1 + `--ret-var-init 777567`（历史实验；该值来自坏 pos，勿复用） | 112.35 / 111.62 | — | 0.0% |
 | A3 | official 0.75，lr 3e-5，time，不 reset | 108.34 / 108.40 | 110.56 / 108.37 | 2.3% |
 | control | league1 稳定配方（official 1.0，lr 3e-5，time） | 107.25 / 109.34 | 107.15 / 未完赛 | 77.3% |
 
@@ -86,6 +86,7 @@
 - **Held+Pulse**：`off/hold/re-press/tap` 四态，2 bit/键，uint16；`0x54` 每 env 读 2 字节。专家指法通过 `0x54` **精确 91.904 s / 5744 ticks**；原 `0x53` 与 106.05 不变。
 - **数据集**：`expert-91904.npz`，5744 samples，obs 152（line obs flag=1.0），states 7×4；`selfdrive/bc-dataset/`。
 - **BC**：152→256→256→28，逐头 CE；best val loss 0.163，逐头 val acc 0.88–1.0；闭环 460–518 m noProgress。
+- **BC 的结构性限制**：单帧 MLP + 62.5 Hz；`left/right` val acc 88–90% 意味着平均每 ~0.16 s 就可能错一次转向；Held+Pulse 的 `re-press/tap` 是强时序动作，单帧很难区分“继续 hold”还是“本拍 re-press”。若保留 BC 路线，应加 **4–8 帧历史堆叠或小 GRU**，并对稀有脉冲做**加权 cross-entropy**。
 - **DAgger**：progress 最近邻标签 22.3 m；state-conditioned（同 progress ±60 m 内最近 obs）最好 **1101.2 m / 2598 steps**；继续迭代 615.9 / 443.7 m，退化。
 - **离线 IQL**：专家 5744 transitions → 512.0 m / 2400；专家+state-DAgger 8144 → 601.9 m / 1105。
 - **state-conditioned 控制器**：专家前馈 + 线偏移反馈，最好 1358.8 m；pure-pursuit 1389.4 m / 2028 steps；控制器数据 BC 736.2 m。
@@ -93,24 +94,29 @@
 
 ### A.7 当前下一步（按优先级）
 
-1. **更多专家轨迹**：多次 91.9–100 s 指法/不同起点/扰动，是打破单轨迹分布偏移最直接的办法。
-2. **更强的 state-conditioned 专家**：MPC 或按赛道分段调控制器，把 1.4 km 的断点推过全程；再用它做 DAgger。
-3. **Held+Pulse PPO**：以 BC/DAgger 策略初始化，在 28-logit 头上接 PPO + 专家线奖励；需要改 `train.py` 的策略头（当前 5 头/13 logits，不兼容）。
-4. **离线 RL + 更多数据**：IQL/CQL/AWAC 需要专家+控制器+多轮 DAgger 的混合数据；单独专家轨迹不够。
+1. **Held+Pulse 在线 PPO + BC 初始化/正则（最高优先级）**
+   - `train.py` 的 `Policy` 类支持任意 heads；还需把 `encode` / `Worker` / eval 接上 `0x54`，使用 `heads=[4]*7`（28 logits）；
+   - 用 `bc-expert-best.pt` / `bc-dagger-state-1.pt` 初始化 Actor，先冻结 Actor 热身 Critic；
+   - 损失 `PPO + λ·BC_CE`，BC 数据用专家 5744 条，λ 线性衰减到 0；
+   - 配合 **RSI**（专家轨迹每 50–100 ticks 的起点，70% 回合跑 ~1000 ticks，30% 跑整局）；
+   - 这是把已打通的 `0x54` + `LINE_OBS=1` 转成成绩的最短路径。
+2. **更多专家/半专家轨迹**：5–10 条 91.9–100 s 指法/不同起点，降低 BC 过拟合，与 1 互补。
+3. **若仍走 BC**：4–8 帧堆叠或小 GRU + 稀有脉冲加权 CE，而不是单帧 MLP。
+4. **降级/放弃**：手写 MPC/纯跟踪控制器（实测 1.389 km 卡住）和单轨迹离线 IQL（512–602 m）——它们没有“偏离→救车”的数据，换算法不解决分布偏移。
 5. 如果以上都不收敛，接受 no-line 106.05 平台，或把目标改为“稳定性/碰撞/泛化”而不是绝对圈速。
 
 ### A.8 快速命令
 
 ```bash
 # 202 上复核当前最好 deterministic
-cd /home/ndsc/KartSim/kart-train/webclone/rl
+cd /home/<user>/KartSim/kart-train/webclone/rl
 KART_LINE_OBS=0 KART_PACE_MODE=time ... \
 python -u train.py ... --race --init selfdrive/pack/runs/league1/best.pt
 
 # 专家 Held+Pulse 回放（应 91.904 s）
 KART_DUAL_BOOST=assist KART_EXPERT_START=1 KART_LINE_OBS=1 \
-python bc_collect.py --fingering /home/ndsc/kartsim-refs/village_R01_k1636_v56-ZeroHit_91.904_fingering.json \
-  --reference /home/ndsc/kartsim-refs/ksv-ref-checkpoints.rebuilt-20261207.json \
+python bc_collect.py --fingering /home/<user>/kartsim-refs/village_R01_k1636_v56-ZeroHit_91.904_fingering.json \
+  --reference /home/<user>/kartsim-refs/ksv-ref-checkpoints.rebuilt-20261207.json \
   --out selfdrive/bc-dataset/expert-91904.npz
 ```
 
@@ -155,7 +161,7 @@ python bc_collect.py --fingering /home/ndsc/kartsim-refs/village_R01_k1636_v56-Z
 **当前推荐使用的 checkpoint：**
 
 ```text
-/home/ndsc/KartSim/kart-train/selfdrive/pack/runs/league1/best.pt
+/home/<user>/KartSim/kart-train/selfdrive/pack/runs/league1/best.pt
   state best 106.464（旧的中位选择），deterministic 实测 106.05s
   metadata: 见 runs/league1/config.json；round 2800；steps 约 137M
 ```
@@ -211,7 +217,7 @@ python bc_collect.py --fingering /home/ndsc/kartsim-refs/village_R01_k1636_v56-Z
 
 ### 2.1 系统与两套栈
 
-- **202**：`ndsc-PowerEdge-R740`，2× Xeon Silver 4214R（24C/48T），62 GiB，**无 GPU**；训练 venv `/home/ndsc/KartSim/kart-train/.venv`，Python 3.12.3，torch CPU。
+- **202**：`202 训练机`，2× Xeon Silver 4214R（24C/48T），62 GiB，**无 GPU**；训练 venv `/home/<user>/KartSim/kart-train/.venv`，Python 3.12.3，torch CPU。
 - 两条栈：
   - 本地 `kart-ai-lab`：Node 22 + TF.js，28 维 / 12 动作 / 64ms / JSON checkpoint。**不要和 202 混用**。
   - 202 `kart-train`：TypeScript `env-server`（JS 物理）+ Python PPO（torch CPU）；152 维 / 96 动作 / 32ms / `.pt`。本文全部指 202。
@@ -321,7 +327,7 @@ fall -5 / stall -3 / rescue -0.125；wall 0.4；无碰撞惩罚
 
 ### 2.9 自博弈 league（本轮核心方法）
 
-脚本：`/home/ndsc/KartSim/kart-train/selfdrive/league.py`。
+脚本：`/home/<user>/KartSim/kart-train/selfdrive/league.py`。
 
 ```text
 ghost 池：selfdrive/ghosts/*.json（来自 eval 的 det/sampled KSV；也可有虚拟 target）
@@ -347,10 +353,10 @@ ghost 池：selfdrive/ghosts/*.json（来自 eval 的 det/sampled KSV；也可�
 league1（当前 det 最好）：
 
 ```bash
-cd /home/ndsc/KartSim/kart-train/selfdrive/pack
-PATH=/home/ndsc/node/bin:$PATH \
+cd /home/<user>/KartSim/kart-train/selfdrive/pack
+PATH=/home/<user>/node/bin:$PATH \
 KART_LINE_OBS=0 KART_FINISH_BONUS=500 KART_TIME_PENALTY=0 KART_SPLIT_WEIGHT=0 \
-/home/ndsc/KartSim/kart-train/.venv/bin/python -u train.py \
+/home/<user>/KartSim/kart-train/.venv/bin/python -u train.py \
   --map village_R01 --laps 2 --rules 5 \
   --workers 20 --envs 8 --pipeline 2 --repeat 2 \
   --episode-steps 4000 --official 1.0 --finish-aware \
@@ -492,7 +498,7 @@ boosters=26–27       mini_boosts=9–11    drifting=33–35%   collisions=5–
 ### 5.1 训练代码
 
 ```text
-/home/ndsc/KartSim/kart-train/webclone/
+/home/<user>/KartSim/kart-train/webclone/
   bench/kartrl.ts              # RlEnv：152 观测、奖励、official/practice、shaping
   bench/kartenv.ts             # 物理、倒计时/preStart
   bench/env-server.ts          # KRL1 二进制 env server
@@ -554,7 +560,7 @@ selfdrive/league.log / league-seg*.log      # 每代日志
 selfdrive/pack/runs/<name>/records/         # 每次 eval 的 det/sample KSV + json
 selfdrive/pack/runs/<name>/progress.csv     # 轮次、det、中位、best、碰撞
 selfdrive/pack/runs/<name>/log.txt          # 面板合成 log（由 progress.csv 生成）
-/home/ndsc/kartsim-refs/                    # 91.904 fingering、line-91904.json、checkpoints
+/home/<user>/kartsim-refs/                    # 91.904 fingering、line-91904.json、checkpoints
 ```
 
 参考检查：
@@ -583,7 +589,7 @@ ref/KartRL_guide.html / 新手启动提示词范式.md
 
 ```bash
 # SSH 隧道
-ssh -N -L 8890:127.0.0.1:8890 ndsc@192.168.218.202
+ssh -N -L 8890:127.0.0.1:8890 202 训练机
 # 完整面板
 http://127.0.0.1:8890/
 # 简易成绩页（只看成绩曲线/成绩/最佳/最近/分析）
@@ -596,11 +602,11 @@ http://127.0.0.1:8890/simple
 ### 6.2 自博弈 league
 
 ```bash
-cd /home/ndsc/KartSim/kart-train/selfdrive
-nohup /home/ndsc/KartSim/kart-train/.venv/bin/python league.py > league.out 2>&1 &
+cd /home/<user>/KartSim/kart-train/selfdrive
+nohup /home/<user>/KartSim/kart-train/.venv/bin/python league.py > league.out 2>&1 &
 # 停止
-touch /home/ndsc/KartSim/kart-train/selfdrive/league.STOP
-touch /home/ndsc/KartSim/kart-train/selfdrive/pack/runs/<name>/STOP
+touch /home/<user>/KartSim/kart-train/selfdrive/league.STOP
+touch /home/<user>/KartSim/kart-train/selfdrive/pack/runs/<name>/STOP
 # 监控
 tail -f league.log
 cat league.json
@@ -667,7 +673,10 @@ python -u train.py ... --race --init runs/league1/best.pt --name race-check
 
 ---
 
-## 8. 下一步（优先级）
+## 8. （历史，已废弃）2026-12-07 的下一步
+
+> 2026-12-08/09 已证明“直接 expert-line fine-tune / 调时机奖励”单独做无效；当前下一步以 **A.7** 为准。
+> 以下内容仅保留为 2026-12-07 历史记录，不要照做。
 
 1. **Expert-line fine-tune（最优先）**
    - 从 `league1/best.pt`（det 106.05）或 `league2/best.pt`（106.256）出发；
@@ -693,7 +702,9 @@ python -u train.py ... --race --init runs/league1/best.pt --name race-check
 
 ---
 
-## 9. 待决问题
+## 9. （历史）2026-12-07 待决问题
+
+> 这些待决问题已被 2026-12-08/09 的实验部分回答；当前问题与优先级见 **A.7**。
 
 1. **目标优先级**：追 98.416（AI 历史最好）还是 91.904（专家）？两者差 6.5s，后者需要专家级走线/boost。
 2. **expert-line fine-tune 的参考**：用 91.904 线做观测是否稳定（换线风险）；是否拆 `lineReference` vs `rewardReference`（尚未实现）。

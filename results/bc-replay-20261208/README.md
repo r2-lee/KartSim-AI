@@ -4,7 +4,7 @@ BC 计划的第一步：确认 `village_R01_k1636_v56-ZeroHit_91.904_fingering.j
 
 ## 输入
 
-- 指法：`/home/ndsc/kartsim-refs/village_R01_k1636_v56-ZeroHit_91.904_fingering.json`
+- 指法：`/home/<user>/kartsim-refs/village_R01_k1636_v56-ZeroHit_91.904_fingering.json`
   - `kart-ai-live-trajectory-v1`，16 ms/拍，5744 ticks，`dualBoostAuto=false`，`kart=1636`，2 圈
   - 按键事件只含 left/right/up/drift/boost/exceed
 
