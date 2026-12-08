@@ -143,6 +143,12 @@ python -u train.py ... --race --init /abs/path/league1/best.pt --name race-check
 - [HANDOVER_AI_TRAINING.md](HANDOVER_AI_TRAINING.md) — 2026-12-07 完整交接文档（权威）
 - [docs/legacy-handover-20261207.md](docs/legacy-handover-20261207.md) — 旧版 handover
 
-## 版权
+## 版权与许可
 
 游戏 client 源码和资源包不随本仓库分发，由 `scripts/setup_env.py` 从上游下载；其版权归原权利人，只供研究和离线训练使用，不要公开传播资源包。训练代码是 KartSim 项目的一部分。
+
+除下列例外，本仓库自有的代码以 [MIT License](LICENSE) 授权，Copyright (c) 2026 r2-lee。
+
+- `webclone/upstream/*.patch` — 对上游 client 源码（[kbl13350/KartSim](https://github.com/kbl13350/KartSim)）的修改补丁，属上游代码的衍生作品。上游仓库没有附带 license，因此这些补丁不随本仓库重新授权，使用前请自行确认上游的授权条件。
+- `webclone/evidence/result_r01.ksv` — 训练产物，不是代码，仅作结果佐证。
+- 游戏 client 源码、资源包及其任何衍生内容（不随本仓库分发）。
