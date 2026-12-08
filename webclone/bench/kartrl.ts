@@ -259,6 +259,11 @@ export interface RlOptions {
    *  Expert fingerprints were recorded from a plain reset; the training default holds up,
    *  which changes the GO state and makes an open-loop replay diverge. */
   expertStart?: boolean;
+  /** Held+Pulse expert actions (uint16). With RSI, official resets fast-forward to a
+   *  random snapshot along this run and continue from there. */
+  rsiActions?: Uint16Array;
+  rsiProbability?: number;
+  rsiEpisodeSteps?: number;
   /** When set, practice starts use only this section (instead of a random one). Official starts are unaffected. */
   startSection?: number;
   /** Extra wall cost applied only when a collision touches one of these route sections. */
@@ -291,6 +296,7 @@ export class RlEnv {
   readonly obs: Float32Array;
   readonly env: KartEnv;
   steps = 0; progress = 0; outcome = 0; raceMs = 0; speedKmh = 0;
+  private episodeLimit = 0;
   private checkpointRewardDelta = 0; private checkpointCount = 0;
   private checkpointIndex = 0; private checkpointRefAnchor = 0; private checkpointAgentAnchor = 0;
   /** Diagnostic only: the KSV part of the last decision's reward. */
@@ -403,8 +409,51 @@ export class RlEnv {
         this.checkpointCount = 1;
       }
     }
+    this.episodeLimit = 0;
+    const rsi = this.options.rsiActions;
+    if (rsi && this.official && rsi.length > 400 && rng() < (this.options.rsiProbability ?? 0.7)) {
+      // Reference State Initialization: replay the expert to a random snapshot, then
+      // rewind the reward/bookkeeping so the policy episode starts there.
+      const slots = Math.max(1, Math.floor((rsi.length - 400) / 50));
+      const start = 50 + 50 * Math.floor(rng() * slots);
+      for (let i = 0; i < start; i++) this.step(rsi[i]!, true);
+      this.rewindEpisode();
+      this.episodeLimit = this.options.rsiEpisodeSteps ?? 1200;
+    }
     this.observe();
     return this.obs;
+  }
+
+  /** Start a policy episode at the current (expert-replayed) state, keeping the kart
+   *  state and the last action observation but zeroing reward/progress counters. */
+  private rewindEpisode(): void {
+    const route = this.env.world.getRouteState(this.env.v);
+    this.section = route.section;
+    this.base = 0; this.steps = 0; this.outcome = 0; this.raceMs = 0; this.wall = false;
+    this.missingGroundSteps = 0; this.ksvReward = 0;
+    this.shortcutBonus = 0; this.shortcutAwarded.clear();
+    this.ksvAnchorMs = NaN; this.ksvAnchorRaceMs = NaN;
+    this.rescuesSeen = this.env.rescues; this.rescues = 0; this.rescueGrace = 0;
+    this.creepStep = 0; this.creepProgress = 0;
+    this.gauge = Math.min(this.env.v.state.boostGauge, 1); this.boosters = this.env.v.state.nitro;
+    this.miniBoostActive = this.env.v.runtime.physicsState === 2;
+    this.startBoosted = true;
+    this.exceeding = !!this.env.v.runtime.instantAccelerationActive;
+    this.exceedReward.reset(this.exceeding);
+    this.potential = this.start = this.best = this.local(); this.bestStep = 0; this.progress = 0;
+    this.checkpointRewardDelta = 0; this.checkpointCount = 0; this.checkpointIndex = this.section;
+    this.lastRouteDistance = this.routeProgressOf(route);
+    this.bestDistance = route.distance; this.guardLap = route.lap;
+    this.lastRaceMs = this.env.now - this.env.startAt;
+    const startProgress = (this.info.sectionDistance?.[this.section] ?? 0) +
+      Math.max(0, route.lap - 1) * (this.info.lapDistance ?? this.info.lapLength);
+    this.checkpointRefAnchor = this.options.ksvReference?.firstTimeAt(startProgress) ?? 0;
+    this.checkpointAgentAnchor = this.lastRaceMs;
+    if (this.options.checkpointReward) {
+      this.checkpointRewardDelta += CHECKPOINT_BONUS;
+      this.checkpointCount = 1;
+    }
+    this.observe();
   }
 
   /** Cumulative route progress in metres, on the section-length axis used by KSV references.
@@ -733,9 +782,9 @@ export class RlEnv {
       // diagnostic replay shows the stall instead of five minutes of it.
       this.outcome = OUTCOME.noProgress; reward -= STALL_PENALTY; done = 1;
     }
-    else if (this.steps >= (this.options.finishAware && this.official
+    else if (this.steps >= (this.episodeLimit || (this.options.finishAware && this.official
       ? Math.max(this.options.maxSteps, Math.trunc(300 / (this.options.repeat * 0.016)))
-      : this.options.maxSteps)) { this.outcome = OUTCOME.truncated; done = 2; }
+      : this.options.maxSteps))) { this.outcome = OUTCOME.truncated; done = 2; }
     return [reward, done];
   }
 

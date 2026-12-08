@@ -7,7 +7,7 @@
 //        per block: next obs (after auto-reset), final obs (before reset), then per env
 //        reward, done (0 run, 1 terminated, 2 truncated), outcome, episode progress m, episode steps, race ms
 //   'Q'               -> exit
-import { readFileSync, readSync, writeFileSync, writeSync } from "node:fs";
+import { existsSync, readFileSync, readSync, writeFileSync, writeSync } from "node:fs";
 import { KartEnv } from "./kartenv";
 import { RlEnv, OBS_DIM, N_ACTIONS, buildTrackInfo } from "./kartrl";
 import { GhostRecorder } from "./ksv";
@@ -27,6 +27,11 @@ const rng = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imu
 const railConfig = await loadRailRegistry(track!);
 const trackId = track!.replace(/^.*[\\/]/, "").replace(/-track\.1s$/i, "");
 const dualBoost = process.env.KART_DUAL_BOOST === "assist" ? "assist" : "auto";
+let rsiActions: Uint16Array | undefined;
+if (!evalMode && process.env.KART_RSI_ACTIONS && existsSync(process.env.KART_RSI_ACTIONS)) {
+  const buffer = readFileSync(process.env.KART_RSI_ACTIONS);
+  rsiActions = new Uint16Array(buffer.buffer, buffer.byteOffset, Math.floor(buffer.byteLength / 2));
+}
 const shared = new KartEnv({ track: track!, trackId,
   param: param!, laps: evalMode || finishAware ? Number(lapsArg ?? 2) : 1_000_000,
   kartItemId: Number(kartArg ?? 0), kartBuild: kartBuildArg || undefined, shortcutWalls: shortcutWallsArg === "1" && mode !== "eval",
@@ -53,6 +58,8 @@ const envs = Array.from({ length: N }, () => new RlEnv(shared, info,
      gaugeReward: Number(gaugeArg ?? 0), flyingStart: flyingArg === "1", wallPenalty: wallArg === undefined ? undefined : Number(wallArg),
      startSection: Number(startSectionArg ?? -1) >= 0 ? Number(startSectionArg) : undefined,
      expertStart: process.env.KART_EXPERT_START === "1",
+     rsiActions, rsiProbability: Number(process.env.KART_RSI_PROBABILITY ?? 0.7),
+     rsiEpisodeSteps: Number(process.env.KART_RSI_EPISODE_STEPS ?? 1200),
      localWallPenalty: Number(localWallArg ?? 0), localSectionStart: Number(localStartArg ?? -1),
       localSectionEnd: Number(localEndArg ?? -1), wallSpeedPenalty: Number(wallSpeedArg ?? 0), finishDriftGuard: driftGuardArg !== "0",
       miniBoostReward: Number(miniBoostRewardArg ?? 0), lowSpeedExceedReward: Number(lowSpeedExceedRewardArg ?? 0),

@@ -34,10 +34,12 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 import kart_build
 import race_options
 import virtual_walls
+import held_pulse
 from action_space import HEADS, checkpoint_heads, encode_actions, policy_weights, observation_weights
 
 HERE = Path(__file__).resolve().parent
@@ -246,7 +248,7 @@ class Worker:
                  reverse_start=False, shortcut_reward=0.0,
                  shortcut_penalty=0.0, shortcut_practice=0.0, shortcut_walls=False,
                  race=race_options.DEFAULT, ksv_reference="", ksv_time_reward=0.0, ksv_route_reward=0.0,
-                 virtual_wall_file="", remote=None):
+                 virtual_wall_file="", remote=None, held_pulse=False):
         # kart=0 is the practice kart (original path); a positive itemId selects an ordinary kart from the CSV catalog.
         # Position 14 of the argv is read by env-server.ts as kartArg; 0/absent keeps byte-for-byte old behaviour.
         argv = [track, "practiceV1-param.xml", str(n), str(seed), mode,
@@ -289,10 +291,11 @@ class Worker:
             self.close()
             raise SystemExit(f"env server did not start (track {track}); run it by hand with mode 'bench' to see why")
         self.n, self.obs_dim, self.n_actions, self.lap_length = struct.unpack("<iiif", header[4:])
+        self.held_pulse = held_pulse
         if self.obs_dim != EXPECTED_OBS_DIM:
             self.close()
             raise SystemExit("env server observation version differs from this task; refresh the training package")
-        if self.n_actions < steer_choices * 24:
+        if not held_pulse and self.n_actions < steer_choices * 24:
             self.close()
             raise SystemExit(f"env server supports {self.n_actions} actions, but this policy needs {steer_choices * 24}; refresh the training package")
 
@@ -390,6 +393,7 @@ class VecEnv:
         self.workers = workers
         self.n = workers[0].n
         self.obs_dim = workers[0].obs_dim
+        self.held_pulse = getattr(workers[0], "held_pulse", False)
         self.total = self.n * len(workers)
         self.lap_length = workers[0].lap_length
 
@@ -406,7 +410,11 @@ class VecEnv:
         """Start one decision on workers[start:stop]; `actions` covers only those workers' races."""
         n = self.n
         for offset, w in enumerate(self.workers[start:stop]):
-            w.send(b"S" + actions[offset * n:(offset + 1) * n].tobytes())
+            chunk = actions[offset * n:(offset + 1) * n]
+            if getattr(w, "held_pulse", False):
+                w.send(b"T" + np.asarray(chunk, dtype="<u2").tobytes())
+            else:
+                w.send(b"S" + chunk.tobytes())
 
     def receive(self, start=0, stop=None):
         n, d = self.n, self.obs_dim
@@ -510,11 +518,15 @@ class Policy(nn.Module):
         self.critic = mlp(obs_dim, hidden, 1, 1.0)
         # Start out mostly holding forward, rarely drifting or boosting: a kart that never moves learns nothing.
         with torch.no_grad():
-            steer_bias = [0, 0, 0] + ([-4.6] if self.heads[0] == 4 else [])
-            # New reverse-specialist runs must discover the kart's unusually fast
-            # backward drive before PPO collapses onto the usual forward action.
-            accel_bias = [-0.5, -1.0, 1.5] if reverse_start else [0, 1.5, -0.5]
-            self.actor[-1].bias.copy_(torch.tensor(steer_bias + accel_bias + [0.75, -0.75, 0.5, -0.5, 0.75, -0.75]))
+            if len(self.heads) == 7:
+                # Held+Pulse: zeros are overridden by a BC --init; a new run starts neutral.
+                self.actor[-1].bias.zero_()
+            else:
+                steer_bias = [0, 0, 0] + ([-4.6] if self.heads[0] == 4 else [])
+                # New reverse-specialist runs must discover the kart's unusually fast
+                # backward drive before PPO collapses onto the usual forward action.
+                accel_bias = [-0.5, -1.0, 1.5] if reverse_start else [0, 1.5, -0.5]
+                self.actor[-1].bias.copy_(torch.tensor(steer_bias + accel_bias + [0.75, -0.75, 0.5, -0.5, 0.75, -0.75]))
         self.register_buffer("obs_mean", torch.zeros(obs_dim))
         self.register_buffer("obs_var", torch.ones(obs_dim))
         self.register_buffer("obs_count", torch.tensor(1e-4))
@@ -562,8 +574,14 @@ class Policy(nn.Module):
         return logp, entropy, self.critic(x).squeeze(-1)
 
 
+HELD_PULSE = False
+
+
 def encode(action):
-    return encode_actions(action.cpu().numpy())
+    array = action.cpu().numpy()
+    if HELD_PULSE:
+        return np.asarray([held_pulse.encode(row) for row in array], dtype=np.uint16)
+    return encode_actions(array)
 
 
 # Positions in the observation (kartrl.ts observe()): what the kart is doing, for the race summary.
@@ -621,7 +639,7 @@ def drive_race(policy, env, device, deterministic, repeat):
     while True:
         action, _, _ = policy.act(torch.from_numpy(obs).to(device), deterministic)
         try:
-            space = int(action[0, 4].item())
+            space = int(action[0, 5 if HELD_PULSE else 4].item())
         except (IndexError, TypeError, ValueError):
             space = 0
         space_held += 1 if space else 0
@@ -766,6 +784,14 @@ def main():
                     help="with --resume, explicitly continue last.pt instead of the safer best.pt")
     ap.add_argument("--steer-choices", type=int, choices=(3, 4), default=None,
                     help="steering choices: 4 allows left+right (default for new runs and --init); --resume/--race keep the saved model's heads")
+    ap.add_argument("--held-pulse", action="store_true",
+                    help="7-key x 4-state Held+Pulse action space (28 logits, env-server command 0x54, repeat must be 1)")
+    ap.add_argument("--bc-data", default="",
+                    help="with --held-pulse: expert npz from bc_collect.py for the BC auxiliary CE loss")
+    ap.add_argument("--bc-weight", type=float, default=0.0,
+                    help="initial weight of the BC CE loss (linearly decays to 0)")
+    ap.add_argument("--bc-decay-hours", type=float, default=4.0,
+                    help="hours over which --bc-weight decays to 0 (0 keeps it constant)")
     ap.add_argument("--init", default="",
                     help="start from the network in this file (another run's best.pt or last.pt); counters start at zero")
     ap.add_argument("--reset-ret-norm", action="store_true",
@@ -822,6 +848,10 @@ def main():
     ap.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto",
                     help="compute device (default: CUDA when available, else the Apple GPU for the network update, else CPU)")
     args = ap.parse_args()
+    global HELD_PULSE
+    HELD_PULSE = args.held_pulse
+    if args.held_pulse and args.repeat != 1:
+        ap.error("--held-pulse requires --repeat 1 (16 ms decisions)")
 
     def specified(flag):
         return any(arg == flag or arg.startswith(flag + "=") for arg in sys.argv[1:])
@@ -965,7 +995,12 @@ def main():
     checkpoint_path = (Path(args.init) if args.init else out / "best.pt") if args.race else (
         resume_checkpoint if args.resume and resume_checkpoint.exists() else Path(args.init) if args.init else None)
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False) if checkpoint_path else None
-    saved_heads = checkpoint_heads(checkpoint) if checkpoint is not None else None
+    if args.held_pulse:
+        saved_heads = list(checkpoint.get("heads") or [4] * 7) if checkpoint is not None else None
+        if saved_heads is not None and saved_heads != [4] * 7:
+            ap.error(f"checkpoint uses {saved_heads}, not a Held+Pulse [4]*7 policy")
+    else:
+        saved_heads = checkpoint_heads(checkpoint) if checkpoint is not None else None
     saved_obs_dim = len(checkpoint["policy"]["obs_mean"]) if checkpoint is not None else None
     saved_finish = saved_obs_dim == EXPECTED_OBS_DIM
     if checkpoint is not None:
@@ -988,14 +1023,21 @@ def main():
         args.finish_aware = True
     elif args.finish_aware is None:
         args.finish_aware = True
-    args.steer_choices = args.steer_choices or (saved_heads[0] if saved_heads and (args.resume or args.race) else HEADS[0])
-    heads = [args.steer_choices, *HEADS[1:]]
+    if args.held_pulse:
+        heads = [4] * 7
+        args.steer_choices = 4
+    else:
+        args.steer_choices = args.steer_choices or (saved_heads[0] if saved_heads and (args.resume or args.race) else HEADS[0])
+        heads = [args.steer_choices, *HEADS[1:]]
     if saved_heads and (args.resume or args.race) and saved_heads != heads:
         ap.error("--resume/--race must keep the saved action heads; expand with --init and a new --name")
     if not args.race and not args.resume and any((out / file).exists() for file in ("last.pt", "best.pt")):
         ap.error("this run already has a checkpoint; use --resume to keep it, or a new --name to start/expand a run")
     try:
-        weights = policy_weights(checkpoint, heads, expand=not (args.resume or args.race)) if checkpoint is not None else None
+        if args.held_pulse:
+            weights = dict(checkpoint["policy"]) if checkpoint is not None else None
+        else:
+            weights = policy_weights(checkpoint, heads, expand=not (args.resume or args.race)) if checkpoint is not None else None
     except ValueError as error:
         ap.error(str(error))
     if args.resume and (out / "config.json").is_file():
@@ -1058,7 +1100,8 @@ def main():
                               shortcut_penalty=args.shortcut_penalty, shortcut_practice=args.shortcut_practice,
                               shortcut_walls=args.shortcut_walls, race=race_setting,
                               virtual_wall_file=str(virtual_wall_file) if virtual_wall_file else "",
-                              ksv_reference=args.ksv_reference, ksv_time_reward=0.0, ksv_route_reward=0.0)])
+                              ksv_reference=args.ksv_reference, ksv_time_reward=0.0, ksv_route_reward=0.0,
+                              held_pulse=args.held_pulse)])
 
     eval_env = make_eval_env()
     policy = Policy(eval_env.obs_dim, heads=heads, reverse_start=args.reverse_start and checkpoint is None).to(device)
@@ -1067,11 +1110,31 @@ def main():
     optim = torch.optim.Adam(policy.parameters(), lr=args.lr, eps=1e-5)
     state = {"steps": 0, "rounds": 0, "best": None, "farthest_m": 0.0,
              "ret_mean": 0.0, "ret_var": 1.0, "ret_count": 1e-4}
+    bc_obs = bc_states = bc_class_weights = None
+    bc_schedule = {"weight": 0.0}
+    if args.bc_data:
+        if not args.held_pulse:
+            ap.error("--bc-data is only used with --held-pulse")
+        data = np.load(args.bc_data)
+        bc_obs = torch.from_numpy(data["obs"].astype(np.float32))
+        bc_states = torch.from_numpy(data["states"].astype(np.int64))
+        if bc_obs.shape[1] != EXPECTED_OBS_DIM or bc_states.shape[1] != len(heads):
+            ap.error(f"BC data shape mismatch: obs={tuple(bc_obs.shape)} states={tuple(bc_states.shape)}")
+        rows = []
+        for head in range(len(heads)):
+            counts = np.bincount(bc_states[:, head].numpy(), minlength=4).astype(np.float32)
+            weight = 1.0 / (counts + 1.0)
+            weight /= weight.mean()
+            rows.append(torch.tensor(weight))
+        bc_class_weights = torch.stack(rows)
+        bc_schedule["weight"] = args.bc_weight
+        print(f"BC CE data: {len(bc_obs)} samples, weight {args.bc_weight:g} -> 0 in "
+              f"{args.bc_decay_hours:g} h", flush=True)
 
     if args.race:
         if inference_threads != torch_threads:
             torch.set_num_threads(inference_threads)
-        policy.load_state_dict(weights)
+        policy.load_state_dict(weights, strict=not (args.held_pulse and not args.resume))
         for label, det in [("deterministic", True), *[("sampled", False)] * (args.races - 1)]:
             try:
                 outcome, seconds, progress, did, collisions = race(policy, eval_env, device, det, args.repeat)
@@ -1085,7 +1148,7 @@ def main():
 
     if args.init:
         ckpt = checkpoint
-        policy.load_state_dict(weights)
+        policy.load_state_dict(weights, strict=not (args.held_pulse and not args.resume))
         # Keep the reward scale the network's value estimates were learned with,
         # unless a new reward recipe makes the old return statistics meaningless.
         if args.reset_ret_norm:
@@ -1136,7 +1199,8 @@ def main():
                       shortcut_walls=args.shortcut_walls, race=race_setting,
                       ksv_reference=args.ksv_reference, ksv_time_reward=args.ksv_time_reward,
                       ksv_route_reward=args.ksv_route_reward,
-                      virtual_wall_file=str(virtual_wall_file) if virtual_wall_file else "", remote=remote)
+                      virtual_wall_file=str(virtual_wall_file) if virtual_wall_file else "", remote=remote,
+                      held_pulse=args.held_pulse)
 
     remote = accept_remote(args.remote_port, args.remote_workers, args.remote_wait, out / "STOP") if args.remote_workers else []
     env = VecEnv([make_worker(i) for i in range(args.workers)] +
@@ -1172,13 +1236,20 @@ def main():
     # The random warm-up drive is acting too: with a split device it stays on the CPU.
     warm_device = torch.device("cpu") if split else device
     obs = torch.from_numpy(env.reset()).to(warm_device)
-    if state["steps"] == 0:
+    if state["steps"] == 0 and not args.bc_data:
         # Standing starts alone make a useless normaliser (every speed is zero): drive a little first.
         warm = [obs]
         for _ in range(150):
             action = torch.stack([torch.randint(0, h, (B,), device=warm_device) for h in heads], -1)
-            warm_accel = 2 if args.reverse_start else 1
-            action[:, 1] = torch.where(torch.rand(B, device=warm_device) < 0.8, warm_accel, action[:, 1])
+            if args.held_pulse:
+                # Held+Pulse warm-up: hold forward; a few random drift/boost pulses.
+                action.zero_()
+                action[:, 2] = 1
+                action[:, 4] = (torch.rand(B, device=warm_device) < 0.15).long()
+                action[:, 5] = (torch.rand(B, device=warm_device) < 0.05).long()
+            else:
+                warm_accel = 2 if args.reverse_start else 1
+                action[:, 1] = torch.where(torch.rand(B, device=warm_device) < 0.8, warm_accel, action[:, 1])
             obs = torch.from_numpy(env.step(encode(action))[0]).to(warm_device)
             warm.append(obs)
         policy.update_norm(torch.cat(warm).to(device))
@@ -1225,6 +1296,15 @@ def main():
                 pi_loss = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a).mean()
                 v_loss = 0.5 * (value - flat_ret[idx]).pow(2).mean()
                 loss = pi_loss + 0.5 * v_loss - args.entropy * entropy.mean()
+                if bc_obs is not None and bc_schedule["weight"] > 0:
+                    bc_index = torch.randint(0, len(bc_obs), (min(128, len(bc_obs)),))
+                    bc_x = policy.norm(bc_obs[bc_index].to(device))
+                    bc_y = bc_states[bc_index].to(device)
+                    parts = policy.actor(bc_x).split(heads, dim=-1)
+                    bc_ce = sum(F.cross_entropy(parts[h], bc_y[:, h],
+                                                weight=bc_class_weights[h].to(device))
+                                for h in range(len(heads))) / len(heads)
+                    loss = loss + bc_schedule["weight"] * bc_ce
                 optim.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(policy.parameters(), 0.5)
@@ -1403,6 +1483,9 @@ def main():
         update_s = time.time() - update_start
         fps = T * B / round_s
         hours = (time.time() - started) / 3600
+        if bc_obs is not None:
+            bc_schedule["weight"] = (args.bc_weight if args.bc_decay_hours <= 0 else
+                                     max(0.0, args.bc_weight * (1 - hours / args.bc_decay_hours)))
         speed = float(np.sum(ep_m) / max(np.sum(ep_s), 1e-6)) if ep_m else 0.0
         episodes = max(1, len(ep_m))
         row = [state["rounds"], state["steps"], f"{hours:.3f}", f"{fps:.0f}", f"{speed:.2f}", f"{np.mean(ep_m) if ep_m else 0:.0f}",
