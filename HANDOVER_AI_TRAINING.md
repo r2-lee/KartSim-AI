@@ -126,10 +126,11 @@
   说明冻结保住了 BC 先验，但 BC 本身仍不能完赛。
 - **eval 80（PPO 更新 40 轮后）**：noProgress **19.20 s / 263 m**，median inf；PPO 又把 full-start 性能推坏。
   训练 `episode_m` ~1.4 km、stalled 0.5、fps 6–8.5k；RSI 60%，仍有 40% full-start。
-- **eval 120**：noProgress 19.20 s / 280 m；**eval 160**：noProgress 38.40 s / **772 m**，median 仍 inf。
-  训练 `episode_m` 升到 2.1–2.3 km、entropy 降到 1.22、stalled 0.4–0.5；有改善但还没完赛。
-- 当前判断：单帧 BC + BC CE 2.0 + 40 轮冻结仍不足以让 PPO 学出 full-start 完赛；继续观察到 320/640，
-  若仍无改善，下一步是帧堆叠/GRU、提高 full-start 比例或更多专家轨迹，而不是继续同一配置。
+- **eval 120/160/200/240/280/320**：280 m → 772 m → 1339 m → 502 m → **3116 m** → **3091 m**，median 始终 inf。
+  训练 `episode_m` 1.8–2.0 km、entropy 降到 **0.99**、stalled 0.3–0.5；策略能跑得更远（约 3.1/7.4 km），
+  但仍未完赛，det 也还没有一次 finished。
+- 当前判断：单帧 BC + BC CE 2.0 + 40 轮冻结能稳定把 full-start 从 stall 推到 ~3 km，但距完赛还远；
+  继续观察到 640/1280（约 08:27 结束）。若仍 noProgress，下一步是帧堆叠/GRU、提高 full-start 比例或更多专家轨迹。
 - 代码提交：`b6ce699`（Held+Pulse PPO + BC CE + RSI）；`5584489`（freeze-actor + m1b 重启）。
 
 ### A.8 快速命令
