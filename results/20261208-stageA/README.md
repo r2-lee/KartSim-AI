@@ -18,6 +18,8 @@
 | `A3-conservative` | official 0.75（无 flying），lr 3e-5，entropy 0.003，time pace，不 reset，EX 1/2 | 88 | 2.3% | 0.0011 | round 40: det 108.34 / median 108.40 / 8 col；round 80: det 110.56 / median 108.37 / 14 col |
 | `control-stable` | league1 稳定配方：official 1.0，lr 3e-5，entropy 0.003，time pace，EX 10/20 | 88 | 77.3% | 0.0015 | round 40: det 107.25 / median 109.34 / 5 col；round 80: det 107.15 / median 未完赛 / 5 col |
 
+> **重要修正（2026-12-08 追加）**：A1/A2 的 `KART_PACE_MODE=pos` 受 [ksv-reference.ts 线速度 1000× 单位 Bug](../../docs/106s-plateau-20261208.md) 影响，`refDelta≈0`，实际退化成纯距离奖励。它们不能作为 position pace 的有效实验，`ret_var=777567` 也不能作为该配方的先验。A3/control 使用 `time` pace，结论仍然有效。
+
 `det` 是 deterministic 一场；`median` 是同一轮 5 场（1 det + 4 sampled）的中位数。
 
 ## 文件

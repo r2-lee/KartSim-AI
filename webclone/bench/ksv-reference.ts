@@ -77,7 +77,7 @@ export class KsvReference {
       const p = this.lineProgress[i]!;
       const left = Math.max(0, p - 8), right = Math.min(this.finishProgress, p + 8);
       const t0 = this.firstTimeAt(left), t1 = this.firstTimeAt(right);
-      const speed = t0 !== null && t1 !== null && t1 > t0 ? (right - left) / (t1 - t0) * 3.6 : 0;
+      const speed = t0 !== null && t1 !== null && t1 > t0 ? (right - left) / (t1 - t0) * 3600 : 0;
       this.lineSpeed[i] = Math.max(0, Math.min(350, speed));
       const a = Math.max(0, i - 2), b = i, c = Math.min(data.line.length - 1, i + 2);
       const abx = this.lineX[b]! - this.lineX[a]!, abz = this.lineZ[b]! - this.lineZ[a]!;

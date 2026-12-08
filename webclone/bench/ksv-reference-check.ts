@@ -111,4 +111,20 @@ assert.throws(() => new KsvReference({
   line: [[0, 0, 0], [100, 100, 0]],
 }), /not sorted/);
 
-console.log("PASS KSV reference time interpolation, line lookup, nearby lookup, finish extension and frozen-span skip");
+// Speed is metres per millisecond scaled to km/h: 100 m in 1000 ms = 100 m/s
+// = 360 km/h, capped at 350.  The old `* 3.6` produced 0.36 km/h (1000x low),
+// which made the position pace term nearly zero and flattened the line-speed
+// observation.
+assert.equal(straight.speedAt(50), 350);
+const slow = new KsvReference({
+  format: "kart-ksv-reference-v1",
+  track: "test",
+  timeMs: 2000,
+  finishProgress: 100,
+  finishSpeed: 50,
+  samples: [[0, 0], [2000, 100]],
+  line: Array.from({ length: 51 }, (_, i) => [i * 2, i * 2, 0]),
+});
+assert.equal(slow.speedAt(50), 180);
+
+console.log("PASS KSV reference time interpolation, line lookup, nearby lookup, finish extension, frozen-span skip and speed units");

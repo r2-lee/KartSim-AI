@@ -31,7 +31,7 @@
 
 完整配方、观测/动作/奖励定义和失败路线见 [docs/training.md](docs/training.md) 与 [HANDOVER_AI_TRAINING.md](HANDOVER_AI_TRAINING.md)。
 
-> **2026-12-08 修复轮次**：修复了 `kartrl.ts` 的线观测进度 Bug、`checkpointReward` 吞掉撞墙/救援/捷径惩罚、`ret_var` 方差合并偏差；`league.py` 保留稳定 106.05 配方，并改进了切段续训（`--resume-last`）和可信最快 ghost。阶段 A 的混合重置实验（official 0.35/0.75）把 `episode_m=0` 从 29–77% 降到 0–2%，但圈速没有提升（det 108–112）；原始 checkpoint 仍精确 106.05，no-line 路线到顶。阶段 B 的线初始化工具和专家线命令见 [docs/fixes-20261208.md](docs/fixes-20261208.md)。
+> **2026-12-08 修复轮次**：修复了 `kartrl.ts` 的线观测进度 Bug、`checkpointReward` 吞掉撞墙/救援/捷径惩罚、`kartrl.ts`/`ksv-reference.ts` 的线速度 1000× 单位 Bug、`ret_var` 方差合并偏差；`league.py` 保留稳定 106.05 配方，并改进了切段续训（`--resume-last`）和可信最快 ghost。阶段 A 的混合重置实验（official 0.35/0.75）把 `episode_m=0` 从 29–77% 降到 0–2%，但圈速没有提升；其中 A1/A2 的 `pos` 实验受单位 Bug 影响无效，A3/control 的 `time` pace 结论仍成立。原始 checkpoint 仍精确 106.05，no-line 路线到顶。阶段 B 的线初始化工具和专家线命令见 [docs/106s-plateau-20261208.md](docs/106s-plateau-20261208.md)。
 
 ## 目录
 

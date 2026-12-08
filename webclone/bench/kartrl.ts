@@ -817,7 +817,7 @@ export class RlEnv {
         const dx = point.x - p.x, dz = point.z - p.z;
         o[li++] = Math.max(-4, Math.min(4, (dx * fx + dz * fz) / 100));
         o[li++] = Math.max(-4, Math.min(4, (dx * rx + dz * rz) / 100));
-        o[li++] = Math.max(0, Math.min(4, lineRef.speedAt(s) / 60));
+        o[li++] = Math.max(0, Math.min(6, lineRef.speedAt(s) / 60));
         o[li++] = Math.max(0, Math.min(4, lineRef.curvatureAt(s) * 10));
       }
     } else {
