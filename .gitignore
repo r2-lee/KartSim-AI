@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.cache/
+
+# Node / game client (downloaded by scripts/setup_env.py)
+node_modules/
+webclone/KartSim-src/
+webclone/site/
+webclone/state.json
+
+# Local training state
+webclone/rl/runs/
+webclone/rl/ghosts/
+webclone/rl/for-game/
+webclone/rl/local/
+webclone/rl/virtual-walls/*.json
+selfdrive/pack/
+selfdrive/backups/
+selfdrive/ghosts/
+selfdrive/*.log
+selfdrive/*.out
+selfdrive/league.STOP
+selfdrive/league.json
+
+# Checkpoints and recordings (publish these as release assets if needed)
+*.pt
+*.ksv
+!webclone/evidence/result_r01.ksv
+
+# OS noise
+.DS_Store
+Thumbs.db
+desktop.ini

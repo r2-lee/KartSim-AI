@@ -1,0 +1,599 @@
+# KartSim AI 训练交接文档（2026-12-07 完整版）
+
+> 本文件取代旧版 handover。旧版保留为 `HANDOVER_AI_TRAINING_20261207_legacy.md`。
+> 基准：**202 `ndsc@192.168.218.202` 上的 `/home/ndsc/KartSim/kart-train`（webclone / selfdrive / farm）实际代码、配置、日志、checkpoint 与参考数据**。
+> 状态：**所有训练已停止**，没有 `train.py` / `env-server` / `league.py` 进程。当前最好确定性成绩是 **106.05s**（`league1/best.pt`）；最好 5 场中位数是 **106.46s**（`league1/best.pt`）；最好单场是 **105.248s**（league2 的 sampled race）。
+> 验证边界：本文来自 2026-12-07 的只读核对 + 本轮实际训练。标“已验证”的条目有落盘文件或 race 复现；标“推断”的来自代码/日志趋势。
+
+---
+
+## 0. 一句话现状
+
+- 从 bootstrap 的 134.304s 一路降到 **106.05s deterministic / 106.46s 5 场中位 / 105.248s 单场**；比旧的 `long-w100`（109.104s）快约 3 秒。
+- 本轮阶段 2 的真正突破是 **no-line 观测 + 自博弈 ghost 池 + dense pace reward + 3e-5 低学习率 + 5 场 eval/det 判据**，不是 checkpoint 过门奖励本身。
+- 距离 AI 历史最好 **98.416s** 还差 **7.63s**；距离专家线 **91.904s** 还差 **14.15s**。
+- 纯 self-play 已经在 106 附近平台；**最后 5–8 秒需要 expert-line fine-tune**（用 91.904 的 920 点专家线做观测/奖励参考），不要把时间继续砸在纯 self-play 上。
+- 201 只有 GPU 空闲，CPU 被其他任务占用；本轮没有用 201 训练。201 只适合将来做纯 GPU learner，且双机实测更慢，优先用 202 CPU。
+
+---
+
+## 1. 结果（重点）
+
+### 1.1 当前结果总表
+
+| run | 配置 | 最好 det | 最好中位 | 最好单场 | 备注 |
+|---|---|---:|---:|---:|---|
+| `league1` | no-line self-play，eval 3 场，EX 10/20 | **106.05s** | 106.46s | 105.456s | 当前 deterministic 最好；`best.pt` state best 106.464，round 2800 |
+| `league2` | no-line self-play，eval 5 场 + det 判据 + gauge/mini/start/drift 时机奖励 | 106.256s | 106.56s | **105.248s** | 5 场/det 方案；单场略好，det/中位比 league1 慢 |
+| `long-w100` | 带 134.304 自参考线，dense pace 100，lr 3e-5，2h | 110.21s（页面 min det；best.pt 那轮 det 113.36） | **109.104s** | —（旧 run 没有 sample 记录） | 旧的 line 路线基线 |
+| `long-w50` | 同上，pace 50 | 128.05s | 114.768s | — | |
+| `nl-pace` | no-line，official 1.0，pace 100，0.4h | 126.10s | 126.192s | — | league 的 init；bootstrap 的 no-line 转身 |
+| `nl-time` | 直接时间目标（-0.5/决策 + 冲线 5000），gamma 0.9999 | 137.36s | 142.256s | — | 失败：常数时间惩罚 + 冷启动 critic 崩 |
+| 历史 `line` job | 专家线时代的 98.416 | — | **98.416s** | — | 旧任务；用的是退化 2-sample 参考，不是纯 self-play |
+| 专家 | 91.904s fingering / KSV | — | **91.904s** | — | 5744 ticks × 16ms；参考上界 |
+
+**当前推荐使用的 checkpoint：**
+
+```text
+/home/ndsc/KartSim/kart-train/selfdrive/pack/runs/league1/best.pt
+  state best 106.464（旧的中位选择），deterministic 实测 106.05s
+  metadata: 见 runs/league1/config.json；round 2800；steps 约 137M
+```
+
+`league2/best.pt`（det 106.256）可作为 5 场 eval 版本的对照；不要让它的 106.256 覆盖 league1 的 106.05。
+
+### 1.2 与历史/专家对比
+
+| 对照 | 时间 | 与 league1 det 106.05 的差距 |
+|---|---:|---:|
+| 本轮 league1 det | **106.05** | — |
+| 本轮 league2 det | 106.256 | +0.206s |
+| 旧 `long-w100` 中位 | 109.104 | +3.054s |
+| 阶段 2 v4 的 133.248 | 133.248 | +27.198s |
+| bootstrap 134.304 | 134.304 | +28.254s |
+| AI 历史最好（line 任务） | 98.416 | **−7.634s** |
+| 专家线 | 91.904 | **−14.146s** |
+
+### 1.3 时间线（本轮实际发生）
+
+1. **bootstrap（`selfdrive`）**：从零、无参考线，每门 +5 / 冲线 +500。
+   - eval 20/40/80：**161.14 → 149.30 → 134.304**；碰撞 76 → 51 → 18。
+   - 变快主要来自“学会完赛 + 少撞”，不是显式速度奖励。
+
+2. **阶段 2 v4（`selfdrive2`，旧）**：
+   - 从 134.304 `--init`，round 40 到 **133.248**，round 43 换自参考线 + 原地 reset 65 维归一化后崩：135.89 → 144.77 → 164.05 → noProgress，三次 rollback。
+   - `selfdrive3` 用被 reset 覆盖的 best.pt 初始化（归一化错配），134.08 → 136 → 142 → 147，rollback。
+
+3. **本轮修复 + `long-w100`（line）**：
+   - 用 `backups/best2-*.pt` 恢复真正的 133.248 权重 + 真实归一化；修复 official split 锚点 -480ms；把累计 split 换成 dense pace；lr 1.5e-4 → **3e-5**；eval 5 场中位数。
+   - `long-w50` / `long-w100` 从 133.248 出发，pace 50/100，2h：
+     - `long-w50` best 中位 **114.768**。
+     - `long-w100` best 中位 **109.104**（round 2840，det 113.36；页面 min det 110.21）；round 200 后出现 noProgress，平台。
+
+4. **`nl-pace`（no-line 对照）**：
+   - 从 `backups/best-134.304-retreset.pt` 出发，no-line 观测（`KART_LINE_OBS=0`），official 1.0，pace 100，0.4h。
+   - best 中位 **126.192**；0.4h 内稳定，证明线观测不是必需。
+
+5. **`nl-time`（纯时间目标）**：
+   - 从 134.304 出发，-0.5/决策 + 冲线 5000，gamma 0.9999，重置 ret_var。
+   - 137.36/142.26 → 143.81/152.02 → noProgress 105.95，68 碰撞；**失败**。
+   - 原因：常数时间惩罚没有动作级信用分配，critic 冷启动，策略学会“结束 episode 省时间成本”。
+
+6. **自博弈 league（本轮的突破）**：
+   - 从 `nl-pace/best.pt`（127.904）出发，ghost 池、no-line、dense pace 100、EX 10/20、lr 3e-5、official 1.0。
+   - 每代 0.3–0.4h，ghost 从 127.616 → 118.768 → 113.04 → 110.8 → 105.456/105.248。
+   - `league1`：127.904 → 124.416 → 120.88 → 116.0 → 110.56 → 108.2 → **106.46 中位 / 106.05 det / 105.456 单场**；2h 预算结束。
+   - `league2`：从 league1 106.464 `--init`，5 场 eval + det 判据 + gauge/mini/start/drift 时机奖励；best **106.256 det / 106.56 中位 / 105.248 单场**；det/中位没超过 league1 的 106.05/106.46。
+
+---
+
+## 2. 训练方法（重点）
+
+### 2.1 系统与两套栈
+
+- **202**：`ndsc-PowerEdge-R740`，2× Xeon Silver 4214R（24C/48T），62 GiB，**无 GPU**；训练 venv `/home/ndsc/KartSim/kart-train/.venv`，Python 3.12.3，torch CPU。
+- 两条栈：
+  - 本地 `kart-ai-lab`：Node 22 + TF.js，28 维 / 12 动作 / 64ms / JSON checkpoint。**不要和 202 混用**。
+  - 202 `kart-train`：TypeScript `env-server`（JS 物理）+ Python PPO（torch CPU）；152 维 / 96 动作 / 32ms / `.pt`。本文全部指 202。
+- 运行链路：
+
+```text
+panel / CLI / selfdrive.league.py
+  -> train.py（PPO learner）
+  -> 多个 node env-server.mjs（JS 物理，KRL1 二进制协议）
+  -> runs/<name>/progress.csv、log.txt、best/last/eval/farthest.pt、records/*.ksv
+```
+
+### 2.2 观测：152 维（本轮用 no-line 变体）
+
+```text
+0..32    33 维车辆状态（速度/横速/角速度/yaw、漂移、gauge、nitro、boost、phase、wall、
+         instantGauge/active/usable、charger、倒计时窗口、上一动作 5 维、airborne）
+33..57   5 个前方 gate × 5 维（前向/右向偏移、Δy、gate 法向·前/右）
+58..79   11 条射线 × 2 维（-90..90°，命中距离/落差）
+80..81   最后一圈标志、到终点距离/1000
+82..86   gap：起步窗口、小喷窗口、EX 可用、N2O 溢出、漂移线质量
+87       参考线存在标志（1/0）
+88..151  16 个未来参考点 × 4 维（前向偏移/100、右向偏移/100、速度/60、曲率×10，步长 10m）
+```
+
+**本轮的关键：`KART_LINE_OBS=0`**，87..151 恒 0。原因是：
+
+- 134.304 的旧线对 106 的策略已经太慢，65 维线输入是过时/噪声提示；
+- 换线会改变输入分布，selfdrive2 的崩溃已证明风险；
+- no-line 的 87 维基础观测与面板 live driver 对齐；训练后可以把第一层截成 87 列导出（线列输入恒 0，数学等价），live/keys 不再失败。
+
+### 2.3 动作：96 组合 / 13 logits
+
+```text
+HEADS = [4, 3, 2, 2, 2]
+steer: none/left/right/both, accel: none/forward/reverse, drift, boost, exceed(EX)
+actor 输出 13 个 logits（各头独立 softmax）
+steer != 3: id = steer + 3*accel + 9*drift + 18*boost + 36*exceed   # 0..71
+steer == 3: id = 72 + accel + 3*drift + 6*boost + 12*exceed           # 72..95
+```
+
+动作 ID 是模型/物理契约，只能追加，不能重排。
+
+### 2.4 物理与决策
+
+- 物理子步 **2 ms**；16 ms 是 AI tick；`--repeat 2` = **32 ms/决策**。
+- `repeat` 会缩放 `gamma=0.997**scale`、`lam=0.95**scale`、`episode_steps/rollout`。
+- 2 圈；61 个主循环 section/gate；kart 1636；模式 个人 / 国服 / 标准。
+
+### 2.5 奖励（本轮实际配方）
+
+**checkpoint 模式**（`--checkpoint-reward`）替换基础 progress/wall 奖励，最终为：
+
+```text
+每个门（61 门/圈，有序、只向前、每圈一次）: +5
+完整冲线（official、有 reference）: +500
+冲线时间: +1.0 × (ref.timeMs - raceMs)/1000
+dense pace（每个决策）: +0.05 × ksv_time_reward × (aiDelta - refDelta)
+  aiDelta  = 本决策车辆前进的 route 米数
+  refDelta = 同一 32ms 参考/ghost 前进的米数（progressAt）
+  cap      = repeat×0.016×120 ≈ 3.84m/决策，防捷径跳变
+  ksv_time_reward = 100（本轮）
+EX / 时机 shaping（本轮加入）:
+  exceed useful gain 10 × 0.4s 内 km/h 增益；exceed waste penalty 20
+  gauge 10；mini-boost 50；start boost 50；drift retention 2；gauge-full drift penalty 10
+fall -5 / stall -3 / rescue -0.125；wall 0.4；无碰撞惩罚
+累计 split weight = 0；ksv_route_reward = 0
+```
+
+**关键实现细节（必须知道）：**
+
+- checkpoint 模式会 `reward = checkpointReward` **整体替换**，所以 gauge/mini/start/drift/EX 的 shaping 必须加到 `checkpointReward` 里；本轮的 `kartrl.ts` 已用 `shaping` 变量修复。
+- official split 锚点不能用 reset 时的 `lastRaceMs`（倒计时 -480ms）；本轮改成 `split - raceMs`。
+- 累计 split 奖励不是 lap time 的单调函数（132.93 比 133.25 快但 split 更低），所以最终用 dense pace，不用累计 split。
+- 冲线 500 在 100+ 秒处被 `gamma=0.997/32ms` 折扣到几乎 0（视野约 10.7s），所以真正推动速度的是 dense pace 和折扣，不是终局奖励。
+
+### 2.6 PPO
+
+- Actor：152→256→256→13；critic：152→256→256→1；约 213k 参数。
+- rollout 256 decisions/env；20 workers × 8 envs = 160 envs；12 torch threads；`pipeline 2`。
+- `lr=3e-5`、`gamma=0.997`、`lam=0.95`、`clip=0.2`、`epochs=4`、`minibatch=4096`、`max_kl=0.03`、`entropy=0.003`、`eps=1e-5`。
+- 奖励按 running discounted-return std 缩放（`scaled = reward / sqrt(ret_var)`）；全局梯度范数裁剪 0.5。
+- `--init`：只加载权重 + `obs_mean/var`，保留 `ret_var/ret_count`，计数器清零；`--resume`：恢复 policy+optimizer+state，强制 repeat/heads/观测布局。
+
+### 2.7 Episode 与 eval
+
+- `officialProb=0.25` 默认；本轮 `--official 1.0`（全部从起点正式发车）。
+- official reset：30 ticks（480ms）倒计时，`startAt = now + 480ms`，race clock 从 GO 起算。
+- practice（本轮基本不用）：随机 section、横向 ±2.5m、朝向 ±0.15rad、60s 偏移时钟。
+- eval：
+  - 每 40 轮；1 场 deterministic + 4 场 sampled（`--eval-races 5`）。
+  - **best.pt / rollback 只看 deterministic 那场**（本轮改动），中位数只做诊断。
+  - 每次 eval 会把 4 场 sampled 的 KSV 都录下来（`records/<round>-<time>s-s<i>.ksv` + sidecar），det 的 KSV 仍是 `records/<round>-<det>s.ksv`。
+  - 每 20/40 轮先写 `last.pt`、复制 `eval.pt`，再跑 eval；`best.pt` 只在新 det 更好时写；连续 3 次实质回退 rollback 到 best.pt 并 lr 减半。
+
+### 2.8 参考线 / ghost
+
+- 参考 JSON（`kart-ksv-reference-v1`）来自一次完整 KSV：
+  - `samples`: 每 100ms 的 `[race_time_ms, progress_m]`；
+  - `line`: 每约 2m 的 `[progress, x, z]`；
+  - `firstTimeAt(progress)` / `progressAt(ms)` / `pointAt` / `speedAt` / `curvatureAt`。
+- 参考的用途：
+  - 作为 65 维线观测（本轮 no-line 时恒 0）；
+  - 作为奖励时钟：`firstTimeAt`（split，本轮关闭）、`progressAt`（dense pace，本轮主用）。
+- 当前 pool（`selfdrive/ghosts/`）里既有真实 KSV，也有虚拟 target（时间轴压缩）；**最终实际使用的是真实 sampled KSV**，虚拟 target 在 106 阶段没有证明有效。
+- self-reference 的原则：用一次完整的 2 圈，不要逐门拼最快；观测线必须固定，不要中途换线/重置归一化。
+
+### 2.9 自博弈 league（本轮核心方法）
+
+脚本：`/home/ndsc/KartSim/kart-train/selfdrive/league.py`。
+
+```text
+ghost 池：selfdrive/ghosts/*.json（来自 eval 的 det/sampled KSV；也可有虚拟 target）
+每代：
+  start_segment（train.py --resume 或 --init，--ksv-reference <ghost>，--hours 0.4，eval 5 场）
+  监控 progress/records；达到上限或 generation_ready 后 STOP
+  读最近 10 次 eval 的 sampled KSV
+  选最快样本（或典型/可信样本）当下一只 ghost
+  build_reference.py <ksv> ghost.json
+  write_state -> selfdrive/league.json
+```
+
+**目标选择的演化（重要教训）：**
+
+1. 最早：最快样本（`fastest`）——推动了 127→108，但会出现 110.8/113.0 这种单场离群点，policy 中位追不上。
+2. 中位数/典型（`typical`）——目标经常落在 policy 后面（116.8 对 116.6），**没有压力，平台**。
+3. 可信最快（典型 −2.0s 窗口内的最快）——目标 115.984，median 从 116.592→116.016，有效。
+4. 最后用户要求回到**最快样本**：110.8/105.2；league1 最终 106.05 det/106.46 中位，league2 106.256 det/106.56 中位/105.248 单场。
+5. 结论：**最快样本只在“只比当前快 0.5–1s”时好；离群 3s 以上会拖慢中位**。下一轮建议用“最快可信”或“best 中位 −0.3”而不是全局最快。
+
+### 2.10 最终配方（league1 / league2）
+
+league1（当前 det 最好）：
+
+```bash
+cd /home/ndsc/KartSim/kart-train/selfdrive/pack
+PATH=/home/ndsc/node/bin:$PATH \
+KART_LINE_OBS=0 KART_FINISH_BONUS=500 KART_TIME_PENALTY=0 KART_SPLIT_WEIGHT=0 \
+/home/ndsc/KartSim/kart-train/.venv/bin/python -u train.py \
+  --map village_R01 --laps 2 --rules 5 \
+  --workers 20 --envs 8 --pipeline 2 --repeat 2 \
+  --episode-steps 4000 --official 1.0 --finish-aware \
+  --kart 1636 --mode 个人 --speed-version 国服 --speed-tier 标准 \
+  --lr 0.00003 --gamma 0.997 --lam 0.95 --clip 0.2 --entropy 0.003 \
+  --epochs 4 --minibatch 4096 --eval-every 40 --eval-races 3 \
+  --max-kl 0.03 --rollback-patience 3 --rollback-regression 0.03 \
+  --torch-threads 12 --inference-threads 2 --device cpu --hours 0.4 \
+  --checkpoint-reward --ksv-time-reward 100 --ksv-route-reward 0 \
+  --low-speed-exceed-reward 10 --exceed-waste-penalty 20 \
+  --name league1 --resume --ksv-reference ghosts/<ghost>.json
+```
+
+league2 与 league1 的差异：
+
+```text
+--eval-races 5
+--gauge-reward 10 --mini-boost-reward 50 --start-boost-reward 50
+--drift-retention-reward 2 --gauge-full-drift-penalty 10
+--init backups/league2-init.pt（league1 best 106.464 的副本）
+```
+
+模型：`selfdrive/pack/runs/<name>/best.pt`；配置：同目录 `config.json`。
+
+### 2.11 训练速度 / 资源
+
+- 20 workers × 8 envs / 12 torch threads：**13–15k fps**（round 口径），sim 20–25%、update 44–50%，其余 ~30% 是 action 推理/通信。
+- 12 workers × 8 envs / 8 threads：~10–11k fps。
+- 24 workers × 8 envs / 16 threads：14.4–15.9k fps（单跑 `long-w100`）。
+- 202 还有用户的其他任务（测试进程等）；load 25 时训练仍能跑，但 wall-clock/eval 会变慢。
+- **201 GPU 不加速物理**：201 只有 GPU 空闲，双机 32-env 实测 sim 92–93%、update 1–2%、GPU 1–2%；双机整体比 202 CPU 慢 30%。除非将来 update 成明确瓶颈，否则不要用 201。
+
+---
+
+## 3. 效果分析（重点）
+
+### 3.1 自博弈每一代（league1，从 127.904 起）
+
+| 阶段 | ghost | 结果 |
+|---|---:|---|
+| init / 第 1 代 | 127.616 | best 中位 124.416（−3.5s） |
+| 第 2 代 | 118.768（最快 sample） | 116.0–120.9；出现 113.04 离群 |
+| 中段 | 113.04 / 110.8 | 108.2–110.6 |
+| 后段 | 105.456 | 106.46 中位 / **106.05 det** / 105.456 单场 |
+| league1 结束 | — | 2h 预算到；best.pt state 106.464（det 106.05） |
+
+`league2`（从 106.464 起，5 场 + 时机奖励）：
+
+| 阶段 | 结果 |
+|---|---:|
+| segment 1 | det 106.94 / 中位 106.77 |
+| segment 2 | det 106.384 / 中位 106.56 |
+| segment 3–4 | det **106.256** / 中位 106.56 / 单场 **105.248** |
+| 结论 | 单场略好，**det/中位仍比 league1 慢**；时机奖励没有转化为 det |
+
+### 3.2 det / 中位 / 单场的含义
+
+- **det**：deterministic argmax 的一场比赛，部署/榜单真正使用的成绩。当前最好 **106.05**（league1）。
+- **中位**：一次 eval 的 5 场（1 det + 4 sampled）中位数；反映策略的典型表现。当前最好 **106.46**（league1）。
+- **单场**：sampled race 的最快一场；反映尾部能力。当前最好 **105.248**（league2）。
+- 当前差距：det 106.05 ↔ 单场 105.248 约 0.80s；中位 106.46 ↔ 单场 105.248 约 1.21s。
+- 注意：sampled 中位和 det 可以差 1–6 秒（league2 det 106.94 时中位 106.77；league1 det 106.05 时它的中位 106.46）。**不要拿 sampled 中位当作 det 成绩。**
+
+### 3.3 EX / drift / boost 的统计
+
+最新 driver（league2）：
+
+```text
+space_presses=900+   space_held=1700+   exceeds=20
+boosters=26–27       mini_boosts=9–11    drifting=33–35%   collisions=5–8
+```
+
+- 策略**一直按住空格**（1700 决策保持、900 次按下），但 EX 实际只触发 **20 次**——EX 是触发限制在决定何时生效，不是学会了时机。
+- 时机奖励加入后，`drifting` 从 17% 升到 33–35%，booster 27、小喷 9–11；但 det/中位没有改善（league2 det 106.256 略慢于 league1 106.05）。
+- 结论：**drift retention 2 可能过度鼓励漂移**；EX/gauge/mini/start 的奖励没有转化成圈速。下一轮应回退/降权 drift retention 和 gauge-full drift penalty，只保留 EX useful/waste 的小权重，或把时机奖励改成“速度增益”型（类似 `ExceedRewardTracker`）。
+
+### 3.4 平台与原因
+
+- 纯 self-play 在 106 附近平台；fps 稳定 13–15k，训练没有坏，是目标/信息/物理的上限。
+- 原因：
+  1. ghost 是“最快单场”，是分布尾部/运气；policy 中位追不上尾部，梯度变成方差。
+  2. best 是很多次 eval 的最小值，有选择偏差；最近中位在 107–108，best 106.05–106.26。
+  3. no-line 87 维没有专家线的走线/速度/曲率信息；最后几秒需要这些。
+  4. PPO/gamma 0.997 的视野 ~10.7s，最后 15 秒的精细操作梯度弱；EX/boost/drift 的跨期信用分配也难。
+  5. 物理上限：当前 ~245 km/h 平均，专家 ~290 km/h。
+- **结论：继续同样的 self-play + 时机奖励，大概率停在 100–102；要 98.4/91.9，必须用 expert-line fine-tune。**
+
+---
+
+## 4. 关键问题与修复（本轮）
+
+1. **`reset_line_norm.py` 原地覆盖 best.pt**
+   - 它把 `mean[87:152]=0, var=1` 写回 checkpoint，抹掉了 133.248 策略真实的 65 维归一化；`selfdrive3` 用被覆盖的 best.pt 初始化，起点就错了。
+   - 备份 `backups/best2-20261207-102900.pt` 才是真正的 133.248（mean -0.64~0.34，var 0.67~3.90）。
+   - **今后不要原地改 best.pt；需要改归一化时只写副本，`--init` 用带真实归一化的备份。**
+
+2. **official split 锚点 -480ms**
+   - `reset()` 时 `lastRaceMs = now - startAt` 是倒计时 -480ms，split 每个门都被多算 0.48s；133.248 对自己参考的 split 应该是 0，却成了 -26.94。
+   - 修复：official 用 `split - raceMs`；practice 保留相对锚点。
+
+3. **累计 split 不是 lap time 的单调函数**
+   - 132.93 比 133.25 快，但累计 split reward 更低（+37.7 vs +45.3）；会学偏。
+   - 修复：改用逐决策 dense pace（`ksv_time_reward`），整场求和 = 终点时间差；`KART_SPLIT_WEIGHT=0`。
+
+4. **checkpoint 模式丢弃所有 shaping**
+   - `reward = checkpointReward` 会丢掉 gauge/mini/start/drift/EX/shortcut；直接传 `--low-speed-exceed-reward` 无效。
+   - 修复：`kartrl.ts` 里把 gauge/mini/start/drift/gauge-full/EX 合并成 `shaping`，加到 `checkpointReward`；本轮 league2 已验证生效（drifting 17%→33%）。
+
+5. **lr 1.5e-4 打散尖峰策略**
+   - 133.25 的策略在 1.5e-4 下会退化；3e-5、entropy 0.003 才稳。
+   - `selfdrive3` 的 134.08→142 是 lr + 归一化错配共同造成的。
+
+6. **单场 eval 太脆**
+   - 邻近策略的 det 在 110–122 跳；best 是噪声的最小值。
+   - 修复：5 场 eval、det 判据、sampled KSV 全录、页面显示 det/中位/单场。
+
+7. **换观测线 + 重置归一化 = 崩溃**
+   - selfdrive2 round 43 换 133.248 线并 reset 后 60/80/100/120 连崩。
+   - 教训：**观测线必须固定**；要更新奖励参考，最好拆成 `lineReference` 与 `rewardReference`（尚未实现），或保持固定线。
+
+8. **最快/典型/可信 ghost 的选择**
+   - 最快单场离群（113.04 vs 典型 116.8）会使中位追不上；典型目标容易落在 policy 后面（无压力）；可信最快（典型 −2s 内的最快）在 115.984 上有效。
+   - 最终用户选择最快；league1 106.05、league2 106.256。下一轮建议“最快可信”或“best 中位 −0.3”。
+
+9. **det 与 sampled 的差距**
+   - league2 det 106.256 时中位 106.56；但在更早的随机性下 det 106.94 对中位 106.77；单场 105.248。
+   - 部署/榜单看 det，不要用 sampled 中位。
+
+10. **201 GPU 不是瓶颈**
+    - 物理在 CPU，update 只占 1–2%（32 env 双机）；双机慢 30%。201 CPU 有其他任务，不参与。
+
+11. **旧参考的坑**
+    - 67a 的 2-sample 直线版；checkpoint 的 123 点版；e5f1 的 2-sample。都已替换/拦截；仍要每次检查 `samples/firstMoveMs`。
+
+---
+
+## 5. 文件 / 路径 / checkpoint（202）
+
+### 5.1 训练代码
+
+```text
+/home/ndsc/KartSim/kart-train/webclone/
+  bench/kartrl.ts              # RlEnv：152 观测、奖励、official/practice、shaping
+  bench/kartenv.ts             # 物理、倒计时/preStart
+  bench/env-server.ts          # KRL1 二进制 env server
+  bench/ksv-reference.ts       # KsvReference
+  rl/train.py                  # PPO、eval 5 场、det 判据、sample KSV、driver
+  rl/action_space.py           # HEADS、encode/decode、87→152
+  rl/ksv_reference.py          # 参考构建
+  rl/check_ksv_references.py   # 参考 preflight
+  rl/panel.py                  # 面板 + /simple 路由 + external jobs
+  rl/simple_panel.py           # 简易页 API（progress.csv 取数）
+  rl/panel-simple.html         # 简易页
+  farm/farm.py                 # hub
+  farm/worker.py               # worker
+  farm/state/runs/<name>       # external 任务的 symlink
+```
+
+### 5.2 本轮代码改动（重要）
+
+- `bench/kartrl.ts` + `KartSim-src/client/kartrl.ts`：
+  - official split 用 `split - raceMs`；
+  - `KART_SPLIT_WEIGHT`、`KART_FINISH_BONUS`、`KART_TIME_PENALTY`、`KART_LINE_OBS`；
+  - split 负侧 -0.5s / 正侧 +3s；
+  - gauge/mini/start/drift/gauge-full/EX 合并为 `shaping`，加入 checkpoint reward；
+  - 构建：`KartSim-src/client` 下 `node ../../bench/esbuild-bench.mjs env-server.ts <out>`。
+- `selfdrive/pack/train.py` + `webclone/rl/train.py`：
+  - `--eval-races`；
+  - 每场 sampled race 单独录 KSV + sidecar；
+  - driver 增加 `space_presses/space_held`；
+  - best/rollback 只看 det，中位保留为诊断；
+  - `race_median` 列；`best_s` 为 det best。
+- `selfdrive/league.py`：自博弈 ghost 池、评估、代际、eval 5、时机奖励、league2。
+- `webclone/rl/panel.py`：`external-jobs.json` 合并、`/api/simple-runs`、`/api/simple-job`、`/simple`、external model path 放行。
+- `webclone/rl/simple_panel.py` / `panel-simple.html`：简易页。
+- `selfdrive/make_panel_log.py` / `make_external_job.py`：面板 log 与外部 job 描述。
+- `selfdrive/reset_line_norm.py`：**原地覆盖 best.pt，危险；只在明确知道时用，并保留备份。**
+
+### 5.3 checkpoint
+
+```text
+selfdrive/pack/runs/league1/best.pt     # det 106.05, state best 106.464, round 2800
+selfdrive/pack/runs/league1/last.pt
+selfdrive/pack/runs/league2/best.pt     # det 106.256, round 400
+selfdrive/backups/league2-init.pt       # league1 best 的副本
+selfdrive/pack/runs/long-w100/best.pt   # 109.104（中位），det 110.21/113.36
+selfdrive/pack/runs/long-w50/best.pt    # 114.768
+selfdrive/pack/runs/nl-pace/best.pt     # 126.192
+selfdrive/pack/runs/nl-time/best.pt     # 142.256（失败）
+selfdrive/backups/best-134.304-retreset.pt       # no-line 起点
+selfdrive/backups/best-det-w100-126.98-*.pt      # 旧 det 快照
+selfdrive/backups/best-det-w100-126.05-*.pt
+```
+
+### 5.4 参考 / 数据
+
+```text
+selfdrive/ghosts/                           # ghost 池（真实 KSV + 虚拟 target）
+selfdrive/league.json                       # 当前代际/目标/policyBest
+selfdrive/league.log / league-seg*.log      # 每代日志
+selfdrive/pack/runs/<name>/records/         # 每次 eval 的 det/sample KSV + json
+selfdrive/pack/runs/<name>/progress.csv     # 轮次、det、中位、best、碰撞
+selfdrive/pack/runs/<name>/log.txt          # 面板合成 log（由 progress.csv 生成）
+/home/ndsc/kartsim-refs/                    # 91.904 fingering、line-91904.json、checkpoints
+```
+
+参考检查：
+
+```bash
+python3 rl/check_ksv_references.py
+# 67a 必须 OK：samples>=900、firstMoveMs>0
+# e5f1 只应 WARN（2 samples，弃用）
+# checkpoint 参考：samples>=900、line>=1000
+```
+
+### 5.5 本地 `ref/`
+
+```text
+ref/village_R01-k1587-best-96.400.pt     # 82 维旧 checkpoint（kart 1587，13 logits），
+                                         # model_import.py 只接受 152，不能直接用
+ref/village_R01_k1636_v56-ZeroHit_91.904_fingering.json  # 专家指法 5744 ticks
+ref/KartRL_guide.html / 新手启动提示词范式.md
+```
+
+---
+
+## 6. 运行 / 运维
+
+### 6.1 面板与简易页
+
+```bash
+# SSH 隧道
+ssh -N -L 8890:127.0.0.1:8890 ndsc@192.168.218.202
+# 完整面板
+http://127.0.0.1:8890/
+# 简易成绩页（只看成绩曲线/成绩/最佳/最近/分析）
+http://127.0.0.1:8890/simple
+```
+
+- 简易页数据直接来自 `progress.csv`；显示：最佳 det / 最佳中位 / 最佳单场 / 最新 / 最近中位；图：蓝=5 场中位、灰=det、绿点=本轮最佳单场、绿线=历史最佳单场、紫线=最佳中位、黄线=最佳 det、红点=未完赛（按高于完赛的失败时间画，不连蓝线）。
+- external run 注册：`farm/state/runs/<name>` symlink + `make_panel_log.py` + `make_external_job.py`（`external-jobs.json`）；`panel.py` 已加 external 合并和 `/simple` 路由。
+
+### 6.2 自博弈 league
+
+```bash
+cd /home/ndsc/KartSim/kart-train/selfdrive
+nohup /home/ndsc/KartSim/kart-train/.venv/bin/python league.py > league.out 2>&1 &
+# 停止
+touch /home/ndsc/KartSim/kart-train/selfdrive/league.STOP
+touch /home/ndsc/KartSim/kart-train/selfdrive/pack/runs/<name>/STOP
+# 监控
+tail -f league.log
+cat league.json
+```
+
+- `league.py` 的 `NAME/INIT/EVAL_RACES/MAX_SEGMENT_HOURS/TOTAL_HOURS` 在顶部。
+- ghost 目标选择、segment 上限、eval 5、时机奖励都在 `COMMON`。
+- `--resume` 不会恢复 KSV/reward 参数；每代必须重新传 `--ksv-reference` 和奖励参数。
+
+### 6.3 单跑 train.py
+
+见 §2.10。关键环境变量：
+
+```text
+KART_LINE_OBS=0        # no-line；65 维线输入恒 0
+KART_FINISH_BONUS=500  # 默认
+KART_TIME_PENALTY=0    # 直接时间目标用 0.5，但该路线已证明失败
+KART_SPLIT_WEIGHT=0    # 关闭累计 split
+```
+
+### 6.4 停止 / 检查
+
+```bash
+# 训练进程
+pgrep -af "train.py|env-server|league.py"
+# 所有 job 状态
+python3 -c 'import json;h=json.load(open("farm/state/hub.json"));print({k:v.get("status") for k,v in h["jobs"].items()})'
+# 参考
+python3 rl/check_ksv_references.py
+# 权威 best
+ls -l selfdrive/pack/runs/league1/best.pt
+```
+
+### 6.5 eval / race 复现
+
+```bash
+cd selfdrive/pack
+python -u train.py ... --race --init runs/league1/best.pt --name race-check
+# 会输出 deterministic + sampled 的时间；deterministic 应与 106.05 一致
+```
+
+---
+
+## 7. 避坑清单
+
+- **不要原地 reset 归一化/覆盖 best.pt**；`reset_line_norm.py` 只写副本。
+- **观测线必须固定**；换线 + reset 归一化会崩（selfdrive2）。
+- **checkpoint 模式会丢弃 shaping**；EX/gauge/mini/start/drift 必须并入 `checkpointReward`。
+- **official split 锚点不要用倒计时 -480ms**；用 `split - raceMs`。
+- **累计 split 不是 lap time 的单调函数**；用 dense pace。
+- **lr 不要回到 1.5e-4**；3e-5、entropy 0.003。
+- **eval 至少 5 场，best/rollback 只看 det**；单场 det 噪声大。
+- **ghost 不要用离群最快**；优先“最快可信”或“best 中位 −0.3”。
+- **`--resume`/`--race` 不恢复 ksv_reference/奖励参数**；重启必须重传。
+- **`--resume` 不能切 `--repeat`**；只能 `--init`。
+- **不要用 2-sample 67a / 123 点 checkpoint / e5f1**；preflight 会拦。
+- **不要用 `farm/pack/line-best.pt`（98.816）当 98.416**；权威是 `runs/village_R01-x-k1636-line/best.pt`。
+- **不要用 sampled 中位当 det 成绩**；部署看 det。
+- **201 只有 GPU 空闲**；不要用 201 CPU 跑 env/整机训练；双机实测更慢。
+- **不要用相对路径的 `--init`/`--ksv-reference`**（slot/远程）；用绝对路径或 pack 内文件。
+- **不要用 `--no-finish-aware`**；env-server 写死 `finishAware=true`。
+- **不要把本地 kart-ai-lab（28 维/12 动作/64ms）与 202（152/96/32ms）混用**。
+- **不要拿旧 A/B 的 98.05/98.416 直接对比**：旧 line 任务是退化 2-sample 参考；本轮 no-line self-play 是不同基线。
+
+---
+
+## 8. 下一步（优先级）
+
+1. **Expert-line fine-tune（最优先）**
+   - 从 `league1/best.pt`（det 106.05）或 `league2/best.pt`（106.256）出发；
+   - 用 91.904 的 **920 点专家线**（`line-91904.json` / `ref-1636-91904.ksv`）作为观测线 + 奖励参考；
+   - 保留 checkpoint + dense pace + EX；lr 3e-5；official 1.0；eval 5/det；
+   - 目标 **98–100**（AI 历史最好 98.416）。不要一上来就追 91.9。
+   - 先做短 A/B：line obs on/off；reward reference 91.904 vs 106 自参考。
+
+2. **时机奖励回退/降权**
+   - 先关掉 `--drift-retention-reward` 和 `--gauge-full-drift-penalty`（它们把 drifting 从 17% 推到 33–35%，没有变快）；
+   - 保留 EX useful/waste 的小权重；mini/start 可以保留小值；
+   - 或者把时机奖励改成“速度增益”型（类似 `ExceedRewardTracker`），避免和 pace 重复计分。
+
+3. **eval 保持 5 场 + det 判据**；页面继续显示 det/中位/单场。
+
+4. **ghost 目标**：下一轮从 106 继续时，用“最快可信（典型 −2s 内的最快）”或“best 中位 −0.3”，不要直接用 105.4/105.2 的离群最快。
+
+5. **201 暂不接入**；先测 202 update/sim 占比，只有在 update 成为明确瓶颈时才考虑 201 GPU learner。
+
+6. **导出/榜单**：确认 `.pt` → `kart-ai-live-trajectory-v1` 的完整链路（`rl/fingering.py`/`fingering_sim.py`、16ms、8 MiB/37500 tick 限制）；no-line 87 维前缀导出已可工作（面板“导出指法”）。
+
+7. **batch league（可选）**：当前 farm 只是独立 job 队列；选优/接续/自动 `--init` 仍需自己写调度。
+
+---
+
+## 9. 待决问题
+
+1. **目标优先级**：追 98.416（AI 历史最好）还是 91.904（专家）？两者差 6.5s，后者需要专家级走线/boost。
+2. **expert-line fine-tune 的参考**：用 91.904 线做观测是否稳定（换线风险）；是否拆 `lineReference` vs `rewardReference`（尚未实现）。
+3. **时机奖励**：drift retention/gauge-full 是否关闭；EX 的 useful gain 是否足够。
+4. **det vs sampled**：部署/榜单只看 det；是否需要为 det 单独 fine-tune（deterministic policy）。
+5. **201 GPU**：是否值得做 update 瓶颈测量；双机 1GbE 的 30% 更慢是否会复现。
+6. **repeat 1（16ms）**：91.9 指法是 16ms，当前训练 32ms；是否开一轮 `--init` 的 repeat=1 对照。
+7. **参考再生成流程**：谁负责从新 best KSV 生成 line/checkpoint 参考并同步所有 slot。
+
+---
+
+## 10. 快速回顾
+
+1. 当前 deterministic 最好 **106.05**（`league1/best.pt`）；5 场中位 106.46（league1）；单场 105.248（league2）；旧 `long-w100` 109.104；AI 历史最好 98.416；专家 91.904。
+2. 本轮有效的方法：no-line 观测 + self-play ghost + dense pace 100 + lr 3e-5 + official 1.0 + 5 场 eval/det + 0.4h 代际。
+3. 本轮无效/失败的：nl-time 纯时间目标；累计 split；最快离群 ghost；drift retention 过高；5 场/det 只改选优不改速度。
+4. 平台 106 的原因：尾部 ghost、no-line 信息上限、PPO 视野、物理上限；最后 5–8 秒需要 expert line。
+5. 关键坑：reset_line_norm 覆盖 best.pt；checkpoint 丢弃 shaping；split 锚点 -480ms；换线+reset 崩溃；单场 eval 噪声；`--resume` 不恢复奖励参数。
+6. 下一步：expert-line fine-tune 到 98–100；时机奖励回退；det 为准；201 暂不接入。
+
+---
+
+*文档结束。旧的详细 handover 见 `HANDOVER_AI_TRAINING_20261207_legacy.md`。*

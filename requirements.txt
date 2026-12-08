@@ -1,0 +1,5 @@
+# Python learner (train.py). Python 3.10+.
+# CPU is enough: the game physics runs in Node.js, not in torch.
+# CUDA wheels work too; pass --device cuda if you have a GPU.
+numpy>=1.26
+torch>=2.2
