@@ -143,6 +143,16 @@
 - 里程碑 1 结论：**未达成**（目标 <98；实际 best 108.416，仍慢于 no-line 106.05）。单帧 BC + BC CE + RSI
   能学到“偶尔完赛”，但不能稳定完赛、也没有逼近 106；下一步转 **里程碑 2（off-policy + demo buffer + 帧堆叠 +
   赛道几何观测）**，而不是继续同一配置。
+
+### A.10 里程碑 2 开发（2026-12-09）
+
+- 设计：`docs/milestone2-offpolicy.md`；2a = 帧堆叠 + Demo/Online replay + factorized Discrete SAC +
+  RSI + 0x54；2b = 赛道几何观测；2c = 201 GPU learner。
+- 代码：`webclone/rl/train_offpolicy.py`（已 smoke）。BC actor 初始化只复制到当前帧列，其余帧列为 0；
+  `--actor-warmup-updates` 先只训 Q。
+- smoke（8 envs）：带 `--line-obs --reference ksv-ref-checkpoints...json` 时 eval 从 **518 m** 开始，
+  40 updates 到 **803 m**；帧堆叠/RSI/0x54 均正常。
+- 2a 暂时保留线观测（BC 初始化依赖）；2b 用赛道几何替换 87..151 后关闭 line obs。
 - 代码提交：`b6ce699`（Held+Pulse PPO + BC CE + RSI）；`5584489`（freeze-actor + m1b 重启）。
 
 ### A.8 快速命令
