@@ -46,24 +46,24 @@ ADVANCE_MARGIN = 0.15
 CREDIBLE_FAST_MIN = 0.2
 CREDIBLE_FAST_MAX = 1.2
 
-# 2026-12-08 fix round: official=1.0 made all 160 envs sample the same ~8 s
-# stretch of track for a whole rollout (~13 rounds per 106 s race).  A mixed
-# reset distribution, wall penalties that survive checkpointReward, and a
-# position-based pace target are the first stage of the fix.
+# Stable 106.05 recipe (league1, 2026-12-07).  The 2026-12-08 fix-round
+# presets (official 0.35 + flying-start, lr 1e-4, position pace) were tried in
+# stage A and did not improve: A1 109.66 / A2 112.35 / A3 108.34-110.56 det at
+# round 40-80, while the original checkpoint still races 106.05.  Keep this
+# default for reproduction; see docs/fixes-20261208.md for the experiments.
 COMMON = [
     "--map", "village_R01", "--laps", "2", "--rules", "5",
     "--workers", "20", "--envs", "8", "--pipeline", "2", "--repeat", "2",
-    "--episode-steps", "4000", "--official", "0.35", "--flying-start", "--finish-aware",
+    "--episode-steps", "4000", "--official", "1.0", "--finish-aware",
     "--kart", "1636", "--mode", "个人", "--speed-version", "国服", "--speed-tier", "标准",
-    "--lr", "0.0001", "--gamma", "0.997", "--lam", "0.95", "--clip", "0.2",
-    "--entropy", "0.001", "--epochs", "4", "--minibatch", "4096",
+    "--lr", "0.00003", "--gamma", "0.997", "--lam", "0.95", "--clip", "0.2",
+    "--entropy", "0.003", "--epochs", "4", "--minibatch", "4096",
     "--eval-every", str(EVAL_EVERY), "--eval-races", str(EVAL_RACES),
     "--max-kl", "0.03", "--rollback-patience", "3", "--rollback-regression", "0.03",
     "--torch-threads", "12", "--inference-threads", "2", "--device", "cpu",
     "--hours", str(MAX_SEGMENT_HOURS), "--checkpoint-reward",
     "--ksv-time-reward", "100", "--ksv-route-reward", "0",
-    "--wall-penalty", "0.4", "--wall-speed-penalty", "0.05",
-    "--low-speed-exceed-reward", "1", "--exceed-waste-penalty", "2",
+    "--low-speed-exceed-reward", "10", "--exceed-waste-penalty", "20",
     "--name", NAME,
 ]
 ENV = {
@@ -72,7 +72,7 @@ ENV = {
     "KART_FINISH_BONUS": "500",
     "KART_TIME_PENALTY": "0",
     "KART_SPLIT_WEIGHT": "0",
-    "KART_PACE_MODE": "pos",
+    "KART_PACE_MODE": "time",
 }
 if NODE:
     ENV["PATH"] = NODE + os.pathsep + ENV.get("PATH", "")

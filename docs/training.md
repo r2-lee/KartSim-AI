@@ -229,6 +229,8 @@ league2 与 league1 的差异：
 
 ## 14. 2026-12-08 修复轮次
 
-`league.py` 的默认配方已切到修复版：`official 0.35 + flying-start`、`lr 1e-4`、`entropy 0.001`、position pace（`KART_PACE_MODE=pos`）、可信最快 ghost、checkpoint 模式保留 wall/rescue 惩罚。`kartrl.ts` 修复了线观测进度口径和 checkpoint 惩罚被覆盖的问题；`train.py` 修复了 `ret_var` 方差合并，并新增 `--reset-ret-norm` / `--ret-var-init`：重置 mean/count、保留旧方差先验，或用新配方实测值冷启动（position pace 实测约 777567）。
+`league.py` 的默认配方保持 league1 稳定版（official 1.0、lr 3e-5、entropy 0.003、time pace、EX 10/20），只保留已修复的 bug 和续训/ghost 选择改进。2026-12-08 阶段 A 实测：混合重置（official 0.35/0.75）把 `episode_m=0` 从 29–77% 降到 0–2%，但 det 反而在 108–112；原始 `league1/best.pt` 用当前代码 `--race` 仍精确 106.05。结论是 no-line 路线到顶，下一步是专家线微调。
 
-完整诊断、逐项代码改动、阶段 A/B 命令和验收指标见 [fixes-20261208.md](fixes-20261208.md)。这批改动还没有完整训练结果；阶段 A 如果圈速不升反降，先把 `KART_PACE_MODE` 切回 `time` 再判断。
+`kartrl.ts` 修复了线观测进度口径和 checkpoint 惩罚被覆盖的问题；`train.py` 修复了 `ret_var` 方差合并，并新增 `--reset-ret-norm` / `--ret-var-init`。线初始化工具 `selfdrive/prepare_line_init.py` 会把 65 维线归一化重置为 0/1 并清零线输入权重，保证开线观测时策略起点仍精确 106.05。
+
+完整诊断、逐项代码改动、阶段 A 实测、阶段 B 命令见 [fixes-20261208.md](fixes-20261208.md)。
