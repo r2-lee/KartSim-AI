@@ -1,11 +1,131 @@
-# KartSim AI 训练交接文档（2026-12-07 完整版）
+# KartSim AI 训练交接文档（2026-12-09 更新）
 
-> 本文件取代旧版 handover。旧版保留为 `HANDOVER_AI_TRAINING_20261207_legacy.md`。
-> 基准：**202 `ndsc@192.168.218.202` 上的 `/home/ndsc/KartSim/kart-train`（webclone / selfdrive / farm）实际代码、配置、日志、checkpoint 与参考数据**。
-> 状态：**所有训练已停止**，没有 `train.py` / `env-server` / `league.py` 进程。当前最好确定性成绩是 **106.05s**（`league1/best.pt`）；最好 5 场中位数是 **106.46s**（`league1/best.pt`）；最好单场是 **105.248s**（league2 的 sampled race）。
-> 验证边界：本文来自 2026-12-07 的只读核对 + 本轮实际训练。标“已验证”的条目有落盘文件或 race 复现；标“推断”的来自代码/日志趋势。
+> 本文件是 2026-12-07 完整版的增补版：**先读下面的 A 节（2026-12-09 最新状态）**，§0–§10 保留为 2026-12-07 的历史记录。
+> 2026-12-07 旧版保留为 `docs/legacy-handover-20261207.md`。
+> 基准：**202 `ndsc@192.168.218.202` 上的 `/home/ndsc/KartSim/kart-train`（webclone / selfdrive / farm）实际代码、配置、日志、checkpoint 与参考数据**；代码镜像在 `github.com/r2-lee/KartSim-AI`。
+> 状态（2026-12-09）：**所有训练已停止**，没有 `train.py` / `env-server` / `league.py` 进程。当前最好 deterministic 仍是 **106.05 s**（`league1/best.pt`）；5 场中位 106.46 s；单场 105.248 s。2026-12-08/09 的修复与实验证明 no-line 路线到顶，Held+Pulse/BC/DAgger/IQL 仍未产出能完赛的新策略。
 
 ---
+
+## A. 2026-12-09 最新状态（优先阅读）
+
+### A.1 一句话
+
+- **106.05 s 是真实的 deterministic 成绩**：用 2026-12-09 的代码、当前 client、`KART_LINE_OBS=0` 重新 `--race`，仍是 106.05 s（7422 m chord 进度、7 碰撞、19 EX）。
+- **no-line PPO 微调已耗尽**：阶段 A（A1/A2/A3/control）和阶段 B（lineonly/obsonly/warmup）都没有低于 106.05；det 停在 107–110。106.05 是多次 eval 的最小值，典型 det 本来就在 107–109。
+- **已修复的代码 Bug 保留**：线速度 1000× 单位、线观测累计进度、checkpoint 模式吞惩罚、`ret_var` 合并、league 续训/ghost 选择。
+- **Held+Pulse 动作空间已实现并验证**：专家指法通过 env-server `0x54` 精确回放 91.904 s；但 BC、state-DAgger、离线 IQL、state-conditioned 控制器都没有产出能闭环完赛的 policy（最好学习策略 1101 m，控制器 1389 m）。
+
+### A.2 代码与仓库
+
+- 仓库：`https://github.com/r2-lee/KartSim-AI`（MIT，`LICENSE`）。
+- 远端：`ssh://git@ssh.github.com:443/r2-lee/KartSim-AI.git`（本机 22 端口被网络断开，改走 443；deploy key `C:/Users/lxy/.ssh/id_ed25519_kartsim_ai`）。
+- 关键提交（历史顺序）：
+  - `371d0ad`：线观测/checkpoint 惩罚/position pace/league 续训；
+  - `7599d3e`：`ret_var` 冷启动修复；
+  - `97273c6`：阶段 A 记录、`prepare_line_init.py`、league 默认回退；
+  - `fca42af`：线速度 1000× 修复；
+  - `93404de`、`7a3d117`：阶段 B line obs / warmup 结果；
+  - `7e93317`：阶段 B 混杂变量修正、pos/target102、BC 计划；
+  - `ff7c26f`：BC step 0（edge dispatch vs held）；
+  - `168b9d9`：Held+Pulse 动作模式 + `0x54` + 91.904 回放；
+  - `e42d742`：BC/DAgger 原型结果；
+  - `04f95d1`：state-conditioned 控制器 + IQL 结果。
+- 202 上的原文件备份：`selfdrive/backups/code-20261208/`（kartrl/train/league/env-server/action-space/kartenv 等）。
+- 202 上的 BC 数据/checkpoint：`selfdrive/bc-dataset/`（未入 git，可重新生成）。
+
+### A.3 2026-12-08 修复（已验证）
+
+| 文件 | 修复 |
+|---|---|
+| `webclone/bench/ksv-reference.ts` | `lineSpeed` 的 `(m)/(ms)*3.6` → `*3600`；250 km/h 之前被算成 0.25 km/h。专家线速度现在 70–350 km/h。 |
+| `webclone/bench/kartrl.ts` | `routeProgressOf()` 统一线观测/pace/aiDelta 的 section-length 进度；`checkpointReward` 保留 wall/rescue/wallSpeed 惩罚和 shortcutBonus；线速度观测 cap 4→6；新增 `KART_PACE_MODE=pos/time`；`expertStart` 选项。 |
+| `webclone/rl/train.py` | `ret_var` 改 Welford 合并；`--reset-ret-norm` / `--ret-var-init`；rollback 恢复 `ret_mean`。 |
+| `selfdrive/league.py` | 切段 `--resume --resume-last`；ghost 改可信最快（中位 −0.2..−1.2 s）；默认配方退回 league1 稳定版。 |
+| `selfdrive/prepare_line_init.py` | 新增：复制 checkpoint、线归一化 0/1、actor/critic 线输入列清零；`KART_LINE_OBS=1` 时仍精确 106.05。 |
+| `webclone/bench/action-space.ts` / `kartenv.ts` / `kartrl.ts` / `env-server.ts` | Held+Pulse（7 键 × 4 态，uint16，`0x54`）；`KART_DUAL_BOOST=assist`、`KART_EXPERT_START=1`；原 `0x53` 96 动作不变。 |
+
+关键坑（新增）：
+
+- **A1/A2 的 pos 实验无效**：`ksv-reference.ts` 单位 Bug 让 pos 的 `refDelta≈0`，dense pace 退化成纯距离奖励；`ret_var=777567` 是坏奖励的虚高值，不能再用。
+- **`episode_m=7422` 和参考 `finishProgress=6909.5` 是两个进度轴**：前者是 RlEnv 的 chord 轴，后者是 section-length 轴（`village_R01-sections.json` 61 段总和 3454.97 m/lap，两圈 6909.9 m）。不是缺 512 m、不是捷径/投影错误，不能直接相减。
+- **`--reset-ret-norm` 不能硬重置成 1.0**：旧 checkpoint `ret_var=27,283`，新配方实测 ~777,567；硬重置会让前 40 轮梯度放大上百倍（A1 det 109.66）。用 `--ret-var-init` 或保留旧方差先验。
+- **专家回放需要 `dualBoost=assist` + 无 preStart 按键**：训练环境默认 `dualBoost=auto`，且官方 reset 在倒计时按住 up；专家指法是 `dualBoostAuto=false`、无按键 reset，直接用训练默认会早退。
+
+### A.4 阶段 A：混合重置与奖励修复（结果）
+
+四组从 `league1/best.pt` 出发（2026-12-08，202 CPU，160 envs，32 ms）：
+
+| run | 配置 | round 40 det/median | round 80 det/median | `episode_m=0` |
+|---|---|---:|---:|---:|
+| A1 | official 0.35+flying，lr 1e-4，pos（坏），reset=1.0 | 109.66 / 109.55 | 112.05 / 109.41 | 0.0% |
+| A2 | A1 + `--ret-var-init 777567` | 112.35 / 111.62 | — | 0.0% |
+| A3 | official 0.75，lr 3e-5，time，不 reset | 108.34 / 108.40 | 110.56 / 108.37 | 2.3% |
+| control | league1 稳定配方（official 1.0，lr 3e-5，time） | 107.25 / 109.34 | 107.15 / 未完赛 | 77.3% |
+
+结论：混合重置把 `episode_m=0` 从 77.3%/29.1% 降到 0–2.3%，但圈速没有提升；A1/A2 的 pos 受单位 Bug 影响无效；A3/control 的 time pace 证明 no-line 继续训练只到 107–110。原始 checkpoint 复跑 106.05 精确不变。
+
+### A.5 阶段 B：线观测与专家 pace（结果）
+
+| run | 配置 | 结果 |
+|---|---|---|
+| `fix-stageB-lineonly` | 线观测+91.9 专家 pace 100 | round 40 det 113.66 / median 110.06 / 29 碰撞；value_loss 0.0453 |
+| `fix-stageB-obsonly` | 线观测但 `ksv_time_reward=0`（无 dense pace） | 40: 115.07 / 110.56；80: 116.75 / 116.75 / 58 碰撞 |
+| `fix-stageB-warmup` | 同 obsonly，lr 1e-5 | 40/80/120/160: 116.14 / 112.77 / 114.61 / 120.64；碰撞 40→71 |
+| `fix-pos-test` | 修复后 pos，105.456 ghost | 40: 110.29 / 108.90；80: 110.11 / 108.32 |
+| `fix-target102` | time pace，专家时间轴压到 102.5 s | 40: 107.76 / 108.19；80: 108.96 / 109.10 |
+
+结论：
+
+- `obsonly`/`warmup` 关掉了 `ksv_time_reward`，不是纯线观测实验；`lineonly` 的 91.9 目标比 105.456 快 14.2 s，旧 Critic 被大额负奖励冲坏。三组都没有隔离“线观测本身”。
+- 修复后的 pos 没有优于 time；102.5 s 渐进目标也没有改善。
+- 从 106.05 继续任何 PPO 微调，det 都停在 107–110；需要换信息源/监督信号，而不是继续调 lr/奖励。
+
+### A.6 Held+Pulse、BC、DAgger、IQL（2026-12-08/09）
+
+- **Held+Pulse**：`off/hold/re-press/tap` 四态，2 bit/键，uint16；`0x54` 每 env 读 2 字节。专家指法通过 `0x54` **精确 91.904 s / 5744 ticks**；原 `0x53` 与 106.05 不变。
+- **数据集**：`expert-91904.npz`，5744 samples，obs 152（line obs flag=1.0），states 7×4；`selfdrive/bc-dataset/`。
+- **BC**：152→256→256→28，逐头 CE；best val loss 0.163，逐头 val acc 0.88–1.0；闭环 460–518 m noProgress。
+- **DAgger**：progress 最近邻标签 22.3 m；state-conditioned（同 progress ±60 m 内最近 obs）最好 **1101.2 m / 2598 steps**；继续迭代 615.9 / 443.7 m，退化。
+- **离线 IQL**：专家 5744 transitions → 512.0 m / 2400；专家+state-DAgger 8144 → 601.9 m / 1105。
+- **state-conditioned 控制器**：专家前馈 + 线偏移反馈，最好 1358.8 m；pure-pursuit 1389.4 m / 2028 steps；控制器数据 BC 736.2 m。
+- 结论：动作表示/回放链路正确，但**一条 91.904 s 专家轨迹上的 BC/DAgger/IQL 都无法闭环完赛**；最好学习策略 1101 m，最好控制器 1389 m。
+
+### A.7 当前下一步（按优先级）
+
+1. **更多专家轨迹**：多次 91.9–100 s 指法/不同起点/扰动，是打破单轨迹分布偏移最直接的办法。
+2. **更强的 state-conditioned 专家**：MPC 或按赛道分段调控制器，把 1.4 km 的断点推过全程；再用它做 DAgger。
+3. **Held+Pulse PPO**：以 BC/DAgger 策略初始化，在 28-logit 头上接 PPO + 专家线奖励；需要改 `train.py` 的策略头（当前 5 头/13 logits，不兼容）。
+4. **离线 RL + 更多数据**：IQL/CQL/AWAC 需要专家+控制器+多轮 DAgger 的混合数据；单独专家轨迹不够。
+5. 如果以上都不收敛，接受 no-line 106.05 平台，或把目标改为“稳定性/碰撞/泛化”而不是绝对圈速。
+
+### A.8 快速命令
+
+```bash
+# 202 上复核当前最好 deterministic
+cd /home/ndsc/KartSim/kart-train/webclone/rl
+KART_LINE_OBS=0 KART_PACE_MODE=time ... \
+python -u train.py ... --race --init selfdrive/pack/runs/league1/best.pt
+
+# 专家 Held+Pulse 回放（应 91.904 s）
+KART_DUAL_BOOST=assist KART_EXPERT_START=1 KART_LINE_OBS=1 \
+python bc_collect.py --fingering /home/ndsc/kartsim-refs/village_R01_k1636_v56-ZeroHit_91.904_fingering.json \
+  --reference /home/ndsc/kartsim-refs/ksv-ref-checkpoints.rebuilt-20261207.json \
+  --out selfdrive/bc-dataset/expert-91904.npz
+```
+
+更详细的实验记录：
+
+- `docs/106s-plateau-20261208.md`：问题报告、根因、阶段 A/B 与双进度轴；
+- `docs/fixes-20261208.md`：逐项代码改动、命令、避坑；
+- `docs/bc-pretrain-plan.md`：BC/DAgger/动作空间计划与结果；
+- `results/20261208-stageA/`、`results/20261208-stageB/`、`results/20261208-pace/`、`results/bc-replay-20261208/`、`results/bc-prototype-20261208/`：原始 config/progress/log 与汇总。
+
+---
+
+> **以下 §0–§10 是 2026-12-07 的历史记录，保留用于追溯；当前状态以 A 节为准。**
+
+
 
 ## 0. 一句话现状
 
@@ -596,4 +716,4 @@ python -u train.py ... --race --init runs/league1/best.pt --name race-check
 
 ---
 
-*文档结束。旧的详细 handover 见 `HANDOVER_AI_TRAINING_20261207_legacy.md`。*
+*历史部分结束。当前状态、修复、阶段 A/B、Held+Pulse/BC/IQL 结果见顶部 A 节；旧的 2026-12-07 详细 handover 见 `docs/legacy-handover-20261207.md`。*
