@@ -5,16 +5,17 @@
 ## 结论
 
 - **只开线观测就会退化**：`obsonly`（`ksv-time-reward=0`、`ksv-route-reward=0`）round 40 det 115.07 / median 110.56，round 80 116.75 / 116.75，碰撞 20→58。
+- **低 lr 也救不回来**：`warmup` 把 lr 降到 1e-5、参考奖励全关，round 40/80/120/160 的 det 仍是 116.14 / 112.77 / 114.61 / 120.64，碰撞升到 71。
 - 加专家 pace（`lineonly`，`ksv-time-reward=100`、route 0）round 40 det 113.66 / median 110.06，碰撞 29。
-- 线权重从 0 开始虽然保证了起点 106.05，但 PPO 在只有 checkpoint/pace 奖励时无法稳定学出有用的线特征；65 个新输入变成噪声，策略被推坏。
-- 因此当前配置不能继续。下一步要先做线特征/策略的稳定 warmup（更低 lr、冻结线输入若干轮、或监督式预训练），而不是直接跑 1 h。
+- 线权重从 0 开始虽然保证了起点 106.05，但 PPO 在只有 checkpoint/pace 奖励时无法稳定学出有用的线特征；65 个新输入变成噪声，策略被推坏。当前配置不能继续，需要冻结线权重、监督式预训练或更小的输入/课程，而不是继续调 lr。
 
 ## 运行列表
 
 | 目录 | 配置 | 轮数 | eval |
 |---|---|---:|---|
 | `lineonly` | `KART_LINE_OBS=1`，`KART_PACE_MODE=pos`（单位已修），`--ksv-time-reward 100 --ksv-route-reward 0`，official 1.0，lr 3e-5 | 61 | round 40: det 113.66 / median 110.06 / 29 collisions |
-| `obsonly` | 同上，但 `--ksv-time-reward 0 --ksv-route-reward 0`（只开线观测） | 85 | round 40: det 115.07 / median 110.56 / 20 collisions；round 80: det 116.75 / median 116.75 / 58 collisions |
+| `obsonly` | 同上，但 `--ksv-time-reward 0 --ksv-route-reward 0`（只开线观测） | 85 | round 40: det 115.07 / median 110.56 / 20 collisions；round 80: 116.75 / 116.75 / 58 collisions |
+| `warmup` | 同 `obsonly`，lr 1e-5 | 199 | round 40: 116.14 / 111.50 / 40；80: 112.77 / 111.22 / 31；120: 114.61 / 112.40 / 42；160: 120.64 / 115.94 / 71 |
 
 ## 进度轴说明（重要）
 
