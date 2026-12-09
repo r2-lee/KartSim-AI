@@ -229,3 +229,10 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
 - 新增只读 `--ema-tau 0.05`，eval 同步打印 `EMA RACE ... det`。
 - 8-env smoke 解冻后 round 4 = 1852 m；160-env 正式验证 round 20/40 = 1029 m，round 60 = 978 m（EMA 232 m）。
 - `--hours 1.8` 验证窗口，目标 200–300 轮看到 2500–3500 m 再决定跑满 6 h；当前运行中。
+
+### ppo-geom-4 突破（2026-12-10）
+
+- `bc_kl 0` + demo BC CE 0.4 + EMA 0.05，160 envs：round 60 978 m → 120 **3006 m** →
+  160 6837 m → 180 **首次完赛 183.39 s** → 220 154.66 s → 260 **150.40 s（best）**。
+- 训练 round 274：速度 186.7 km/h、episode 2084 m、stalled 0、entropy 1.42；EMA 反而更慢（167.01 s）。
+- 路线有效，但仍慢于 league1 106.05 s；1.8 h 验证窗口结束后用 best.pt resume 跑满 6 h 冲 <106 s。

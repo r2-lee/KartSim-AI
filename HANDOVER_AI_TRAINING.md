@@ -37,6 +37,10 @@
   修掉 norm clamp、freeze 首轮泄漏、RSI 相对路径三个坑后，`ppo-geom-2` 在 round 60/80 到
   **963 / 1812 m**，但 round 100–140 又掉回 254–262 m，round 160 回升 979 m；没有稳定 2000–3000 m，
   median 仍 inf。6 h run 在 round 160 停止。见 A.16。
+- **ppo-geom-4 突破（2026-12-10）**：`--bc-kl 0` + 多轨迹 demo BC CE 0.4 + EMA eval。
+  round 60 978 m → 120 **3006 m** → 160 **6837 m** → 180 **首次完赛 183.39 s** →
+  200 169.42 s → 220 154.66 s → 260 **150.40 s（best）**；训练 stalled 0，速度 186.7 km/h。
+  路线有效，但 best 仍慢于 league1 106.05 s；继续跑到 1.8 h 验证窗口后用 best 续跑冲 <106 s。见 A.16。
 - **2b 续二（2026-12-09）**：又修了 CQL 全 batch（改为只算 demo）和 AWAC 减均值（改为严格 advantage>0），
   并加 Q-filtered BC 体检。结果：Q-filtered BC 最好只到 775.3 m（λ=0.05），λ=0.2/0.5 反而掉到 287/227 m；
   用干净 critic（demo-only CQL，Q(expert)+1.42 / Q(random)−14.93）解冻 actor，仍在 1k 内从 773.5 掉到 285 m。
@@ -605,11 +609,17 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
     （`if args.bc_kl <= 0 and not args.bc_data: policy.update_norm(...)`）；
   - 新增只读 `--ema-tau 0.05`：每轮更新 `ema_policy`，eval 同步打印 `EMA RACE ... det`，不影响训练/best。
 - 8-env smoke：freeze 2 轮，解冻后 round 4 det **1852 m**。
-- 160-env 正式验证（`--hours 1.8`，约 200–300 轮）：
-  - round 20/40（freeze 期）= **1029 m**；
-  - round 60 = 主 det **978 m**、EMA det **232 m**（EMA 还没帮忙）；
-  - 0.27 h 时继续运行，目标是在 200–300 轮看到 >2500–3500 m 再决定是否跑满 6 h。
-- 目前状态：运行中，尚未结论。
+- 160-env 正式验证（`--hours 1.8`，实际跑到 round 275+）：
+  - round 20/40（freeze 期）= **1029 m**；60 = 978 m；80 = 363 m；100 = 565 m；
+  - round 120 = **3006 m**（突破 3000）；140 = 3100 m；160 = **6837 m**；
+  - round 180 = **首次完赛 183.39 s**；200 = 169.42 s；220 = 154.66 s；
+    240 = 160.67 s；260 = **150.40 s（best）**；
+  - EMA det：180 = 177.09 s（完赛）、220 = 170.48 s、240 = 161.65 s、260 = 167.01 s；
+    主 det 反而更好，EMA 只作为平滑参考。
+  - 训练 round 274：速度 **186.7 km/h**、episode 2084 m、stalled **0.00**、entropy 1.42。
+- 结论：**demo BC CE 0.4 + `bc_kl 0` 路线有效**，从 1029 m 围栏突破到完赛，best **150.40 s**；
+  但仍慢于 league1 的 106.05 s。1.8 h 验证窗口结束后用 best.pt `--resume` 跑满 6 h，
+  继续冲 <106 s；EMA 不作为选择依据。
 
 ### A.8 快速命令
 
