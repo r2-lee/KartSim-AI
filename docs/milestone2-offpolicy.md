@@ -76,3 +76,24 @@
   - 带 `--line-obs --reference ksv-ref-checkpoints...json` 时，eval 从 BC 的 **518 m** 开始，
     40 updates 后到 **803 m**（8 envs smoke）。
 - 注意：2a 暂时保留线观测，因为 BC 初始化依赖它；2b 的赛道几何观测会替换 87..151，再关闭 `--line-obs`。
+
+## 2a 实测与问题（2026-12-09，已停止）
+
+| run | 配置 | eval |
+|---|---|---|
+| `offpolicy-2a` | 无 BC 正则，warmup 2000 | 2016: 291 m；4000: −3 m |
+| `offpolicy-2a-b` | BC CE 2.0，warmup 5000 | 2016/4000: 518 m；6016: 227 m；8000: 171 m（q 爆） |
+| `offpolicy-2a-c` | + `done=2` 修复 | 2016/4000: 518 m；6016: **139 m**（q~1，actor 仍坏） |
+
+关键问题：
+
+1. **`done=2` 截断 bug**：env-server 的 done=0 running / 1 正常结束 / 2 时间上限截断；Q 目标用原始
+   `done` 算 `1-done`，截断样本变成 `-1`，target 变成 `r - γV`，Q 反向爆炸（loss 到 1134）。修复：
+   `terminal=(done==1)`，`done==2` bootstrap，target clamp `[-50,50]`。修复后 q_loss 稳定在 ~1。
+2. **SAC actor 仍会冲掉 BC**：q 稳定后，actor 在 6016 从 518 m 掉到 139 m；factorized SAC 的策略梯度
+   对 Q 外推动作做优化，BC CE 2.0 拉不住。下一步用 AWAC（只对数据动作做 advantage-weighted BC）、
+   twin-Q/CQL、actor lr 1e-5、warmup 10000。
+3. **no-line 不能直接用 BC 初始化**：BC 依赖线观测；2b 的赛道几何观测补上之前，2a 只能暂留 `--line-obs`。
+4. **CPU SAC 慢**：160 envs fps 1.0–2.5k env steps/s；2c 201 GPU learner 未实现。
+
+所有 2a 训练已停止；代码留在 `train_offpolicy.py`，未继续跑。

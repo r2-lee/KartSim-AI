@@ -15,6 +15,9 @@
 - **no-line PPO 微调已耗尽**：阶段 A（A1/A2/A3/control）和阶段 B（lineonly/obsonly/warmup）都没有低于 106.05；det 停在 107–110。106.05 是多次 eval 的最小值，典型 det 本来就在 107–109。
 - **已修复的代码 Bug 保留**：线速度 1000× 单位、线观测累计进度、checkpoint 模式吞惩罚、`ret_var` 合并、league 续训/ghost 选择。
 - **Held+Pulse 动作空间已实现并验证**：专家指法通过 env-server `0x54` 精确回放 91.904 s；但 BC、state-DAgger、离线 IQL、state-conditioned 控制器都没有产出能闭环完赛的 policy（最好学习策略 1101 m，控制器 1389 m）。
+- **里程碑 2（off-policy）2a 已实现并试跑但暂停**：帧堆叠 + Demo/Online replay + factorized Discrete SAC + RSI；
+  修掉了 `done=2` 截断被当成 terminal 的 Q bug，但 SAC actor 仍会把 BC 初始化冲掉（2a-c eval 6016 = 139 m）。
+  已按用户要求停止，见 A.10。
 
 ### A.2 代码与仓库
 
@@ -144,26 +147,74 @@
   能学到“偶尔完赛”，但不能稳定完赛、也没有逼近 106；下一步转 **里程碑 2（off-policy + demo buffer + 帧堆叠 +
   赛道几何观测）**，而不是继续同一配置。
 
-### A.10 里程碑 2 开发（2026-12-09）
+### A.10 里程碑 2 开发与问题（2026-12-09，已停止）
 
-- 设计：`docs/milestone2-offpolicy.md`；2a = 帧堆叠 + Demo/Online replay + factorized Discrete SAC +
-  RSI + 0x54；2b = 赛道几何观测；2c = 201 GPU learner。
-- 代码：`webclone/rl/train_offpolicy.py`（已 smoke）。BC actor 初始化只复制到当前帧列，其余帧列为 0；
-  `--actor-warmup-updates` 先只训 Q。
-- smoke（8 envs）：带 `--line-obs --reference ksv-ref-checkpoints...json` 时 eval 从 **518 m** 开始，
-  40 updates 到 **803 m**；帧堆叠/RSI/0x54 均正常。
-- 2a 暂时保留线观测（BC 初始化依赖）；2b 用赛道几何替换 87..151 后关闭 line obs。
-- **第一次 2a run（`offpolicy-2a`，06:54–07:22）**：eval 2016 = 291 m，eval 4000 = **−3 m**；
-  SAC actor 在 Q 未收敛时把 BC 初始化冲掉（q_loss 1–115 抖动、pi_loss 为负）。已停止。
-- **修复**：off-policy actor 损失加 demo BC CE（权重 2.0），actor warmup 提到 5000 updates（只训 Q）。
-  07:23 重启 `offpolicy-2a-b`，2 h；eval 2000/4000 应仍是 BC 行为，5000 后 actor 才开始更新。
-- `offpolicy-2a-b` eval **2016/4000 = 518 m**（BC 冻结期保持）；但 5000 后 actor 更新：**6016 = 227 m、8000 = 171 m**，
-  q_loss 冲到 1134、pi_loss 为负，BC 仍被冲坏。
-- **根因（已修）**：env-server 的 `done=2` 是时间截断，不是终止；Q 目标里用原始 done 算 `1-done`，
-  截断样本变成 `-1`，Q 目标反向爆炸。修复：只有 `done==1` 才是 terminal（`done==2` 继续 bootstrap），
-  并给 target 加 `[-50,50]` clamp。
-- 08:18 重启 `offpolicy-2a-c`（同配置，2 h），下一步看 6000/8000 是否还掉。
-- 代码提交：`b6ce699`（Held+Pulse PPO + BC CE + RSI）；`5584489`（freeze-actor + m1b 重启）。
+**设计**：`docs/milestone2-offpolicy.md`。2a = 帧堆叠 + Demo/Online replay + factorized Discrete SAC +
+RSI + `0x54`；2b = 赛道几何观测（替换 87..151）；2c = 201 GPU learner。当前只完成 2a 的代码与三轮试跑，
+2b/2c 尚未实现。
+
+**已完成**
+
+- `webclone/rl/train_offpolicy.py`：
+  - 4 帧堆叠（608 维）、Demo/Online replay 50/50、factorized Discrete SAC（7 头 × 4 态，28 个 Q）；
+  - 复用 `0x54` Held+Pulse 与 RSI（`KART_RSI_ACTIONS`）；
+  - `--bc-init` 把 BC actor 复制到**当前（最新）帧列**，其余帧列为 0；
+  - `--actor-warmup-updates` 先只训 Q；`--bc-weight` 对 demo 动作加 class-weighted CE；
+  - deterministic eval（完整 2 圈）与 checkpoint。
+- smoke（8 envs）：带 `--line-obs --reference ksv-ref-checkpoints...json` 时，eval 从 BC 的 **518 m** 开始，
+  40 updates 后 **803 m**；说明 0x54/帧堆叠/demo SAC/eval 链路可用。
+
+**实际遇到的问题（关键）**
+
+1. **no-line 不能直接用 BC 初始化**：BC checkpoint 是在 `LINE_OBS=1` 下训的；把线权重清零/线输入置 0 后，
+   BC actor 在 full-start eval 只有 ~0 m（stall）。2a 因此暂时保留线观测；2b 的赛道几何观测必须先补上。
+2. **SAC actor 在 Q 未收敛时会冲掉 BC**：
+   - `offpolicy-2a`（06:54–07:22）：eval 2016 = **291 m**，eval 4000 = **−3 m**；
+   - 当时 q_loss 1–115 抖动、pi_loss 为负；actor 从 2000 updates 就开始更新。
+3. **加 BC 正则 + 长 warmup 只能保住 warmup 阶段**：
+   - `offpolicy-2a-b`（07:23 起）：BC CE 权重 2.0、actor warmup 5000；
+   - eval **2016/4000 = 518 m**（BC 完全保持），但 5000 后 **6016 = 227 m、8000 = 171 m**；
+     q_loss 冲到 **1134**、pi_loss 为负，BC 再次被冲坏。
+4. **`done=2` 截断 bug（已修，重要）**：
+   - env-server 的 `done` 语义：0 running、1 正常结束、**2 时间上限截断**；
+   - off-policy Q 目标最初写成 `r + γ(1-done)V(s')`，截断样本 `1-2 = -1`，目标变成 `r - γV`，Q 反向爆炸；
+   - 修复：`terminal = (done == 1)`；`done==2` 继续 bootstrap；target 再 clamp 到 `[-50,50]`；
+   - 修复后 `offpolicy-2a-c` 的 q_loss 稳定在 ~1，证明截断处理正确。
+5. **Q 稳定后 SAC actor 仍然破坏 BC**：
+   - `offpolicy-2a-c`（08:18 起）：eval **2016/4000 = 518 m**，q_loss ~1；但 actor 解冻后
+     **6016 = 139 m**，pi≈−0.36；BC 权重 2.0 + lr 3e-4 仍不够；
+   - 原因：factorized SAC 的策略梯度用 Q 对**策略自己采样、但不在 demo 数据里**的动作做外推，
+     Q 误差被 actor 放大；BC CE 只是加法正则，拉不住。
+6. **CPU SAC 很慢**：160 envs 下 fps 1.0–2.5k env steps/s；2c 的 201 GPU learner 还没做，UTD 上不去。
+7. **单帧 BC 的结构性问题仍未解**：left/right 62.5 Hz 下 88–90% 准确率，闭环会持续偏出；帧堆叠只是输入层，
+   MLP 没有时序记忆；需要 GRU/更强时序模型或更多专家轨迹。
+
+**2a 三轮结果总表**
+
+| run | 配置 | eval |
+|---|---|---|
+| `offpolicy-2a` | 无 BC 正则，warmup 2000 | 2016: 291 m；4000: −3 m |
+| `offpolicy-2a-b` | BC CE 2.0，warmup 5000 | 2016/4000: 518 m；6016: 227 m；8000: 171 m（q 爆） |
+| `offpolicy-2a-c` | + done=2 修复 | 2016/4000: 518 m；6016: **139 m**（q~1，actor 仍坏） |
+
+**当前决定**：09:00 前已按用户要求停止所有训练，不再开新实验。2a 未达成任何成绩目标
+（仍是 full-start 518 m stall，best eval 不是完赛）。
+
+**下一步建议（按优先级）**
+
+1. **把 actor 目标从 SAC 换成 AWAC**：只对 demo/online 数据里的动作算 advantage-weighted CE，
+   不对 Q 外推的动作做梯度；actor lr 降到 1e-5，BC 权重 5–10，warmup 10000；
+2. **twin-Q / CQL 保守项**：降低因子化 Q 的过估计；或直接用 IQL/AWAC 的 V/Q 目标；
+3. **2b 赛道几何观测**：先补 16–20 个 route 点的 dx/dz/dy、路宽、曲率，替换 87..151，再关闭 line obs；
+4. **2c 201 GPU learner**：只有在 202 CPU 的 update 成为瓶颈时启用；否则先单机跑通；
+5. 单帧 MLP 加 GRU/帧堆叠仍不够时，再考虑更多专家轨迹或 DAgger。
+
+**代码/提交**
+
+- `webclone/rl/train_offpolicy.py`、`docs/milestone2-offpolicy.md`
+- `f42093c`（2a trainer）、`cb6a795`（BC 正则 + 2a-b）、`fee1ac8`/`08560ca`（2a-b eval）、
+  `d1f8136`（done=2 修复 + 2a-c）
+- 202 日志：`selfdrive/offpolicy-2a*.log`、checkpoint `selfdrive/offpolicy-2a*/`；所有进程已停止。
 
 ### A.8 快速命令
 
