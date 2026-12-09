@@ -245,25 +245,42 @@ def encode_states(states: np.ndarray) -> np.ndarray:
     return np.asarray([held_pulse.encode(row) for row in states], dtype=np.uint16)
 
 
-def evaluate(actor: Actor, args, device, generator, mean, var):
+def evaluate(actor: Actor, args, device, generator, mean, var, expert_actions=None):
     env = HeldPulseEnv(1, mode="eval", reference=args.reference, rsi=False)
     frame = FrameStack(1, args.frame_stack)
     def norm(o):
         return np.clip((o - mean) / np.sqrt(var), -10, 10).astype(np.float32)
-    try:
+
+    def rollout(start: int, max_steps: int):
         obs = norm(env.reset())
         frame.reset(obs)
-        for step in range(7000):
+        progress0 = 0.0
+        if start and expert_actions is not None:
+            for i in range(start):
+                nxt, final, reward, done, outcome, progress, race_ms = env.step(expert_actions[i:i + 1])
+                frame.advance(norm(nxt), norm(final), done)
+                progress0 = float(progress[0])
+                if done[0]:
+                    break
+        for step in range(max_steps):
             stack = frame.frames.reshape(1, -1)
             states = act(actor, torch.from_numpy(stack).to(device), generator, True)
-            next_obs, final_obs, reward, done, outcome, progress, race_ms = env.step(encode_states(states))
-            frame.advance(norm(next_obs), norm(final_obs), done)
+            nxt, final, reward, done, outcome, progress, race_ms = env.step(encode_states(states))
+            frame.advance(norm(nxt), norm(final), done)
             if done[0]:
-                return int(outcome[0]), float(race_ms[0]) / 1000.0, float(progress[0]), step + 1
-        return 0, 0.0, float(progress[0]), 7000
+                return int(outcome[0]), float(race_ms[0]) / 1000.0, float(progress[0]) - progress0, step + 1
+        return 0, 0.0, float(progress[0]) - progress0, max_steps
+
+    try:
+        full = rollout(0, 7000)
+        rsi = []
+        if expert_actions is not None:
+            for start in (600, 1800, 3000, 4200, 5400):
+                if start < len(expert_actions) - 100:
+                    rsi.append(rollout(start, 600)[2])
+        return (*full, float(np.mean(rsi)) if rsi else 0.0)
     finally:
         env.close()
-
 
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -283,6 +300,8 @@ def main() -> int:
     ap.add_argument("--gamma", type=float, default=0.997)
     ap.add_argument("--n-step", type=int, default=10)
     ap.add_argument("--kl-weight", type=float, default=1.0)
+    ap.add_argument("--actor-every", type=int, default=1)
+    ap.add_argument("--ema-tau", type=float, default=0.01)
     ap.add_argument("--temp-low", type=float, default=0.3)
     ap.add_argument("--temp-high", type=float, default=0.7)
     ap.add_argument("--alpha", type=float, default=0.01)
@@ -307,6 +326,8 @@ def main() -> int:
     if args.rsi_actions:
         os.environ["KART_RSI_ACTIONS"] = args.rsi_actions
     os.environ["KART_LINE_OBS"] = "1" if args.line_obs else "0"
+    expert_actions = (np.fromfile(args.rsi_actions, dtype="<u2")
+                      if args.rsi_actions and Path(args.rsi_actions).is_file() else None)
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
@@ -362,6 +383,9 @@ def main() -> int:
     bc_ref = copy.deepcopy(actor).eval()
     for parameter in bc_ref.parameters():
         parameter.requires_grad_(False)
+    ema_actor = copy.deepcopy(actor).eval()
+    for parameter in ema_actor.parameters():
+        parameter.requires_grad_(False)
     def norm(obs):
         return np.clip((obs - mean) / np.sqrt(var), -10, 10).astype(np.float32)
 
@@ -392,7 +416,7 @@ def main() -> int:
     import csv
     writer = csv.writer(log)
     if new_log:
-        writer.writerow(["updates", "env_steps", "hours", "fps", "demo", "online", "q_loss", "pi_loss", "eval_outcome", "eval_time", "eval_progress"])
+        writer.writerow(["updates", "env_steps", "hours", "fps", "demo", "online", "q_loss", "pi_loss", "eval_outcome", "eval_time", "eval_progress", "rsi_mean"])
 
     started = time.time()
     env_steps = updates = 0
@@ -464,7 +488,7 @@ def main() -> int:
                 nn.utils.clip_grad_norm_(list(q1.parameters()) + list(q2.parameters()), 10); opt_q.step()
 
                 pi_loss = torch.tensor(0.0)
-                if updates >= args.actor_warmup_updates:
+                if updates >= args.actor_warmup_updates and updates % args.actor_every == 0:
                     # AWAC: advantage-weighted BC on the real buffer actions.  The
                     # actor never takes a gradient through Q on an invented action.
                     with torch.no_grad():
@@ -492,6 +516,9 @@ def main() -> int:
                         pi_loss = pi_loss + args.bc_weight * bc_ce
                     opt_a.zero_grad(); pi_loss.backward()
                     nn.utils.clip_grad_norm_(actor.parameters(), 10); opt_a.step()
+                    with torch.no_grad():
+                        for ep, ap in zip(ema_actor.parameters(), actor.parameters()):
+                            ep.mul_(1 - args.ema_tau).add_(ap, alpha=args.ema_tau)
                 with torch.no_grad():
                     for tp, sp in zip(q1_target.parameters(), q1.parameters()):
                         tp.mul_(1 - args.tau).add_(sp, alpha=args.tau)
@@ -503,22 +530,27 @@ def main() -> int:
         q_val = float(q_loss.detach()) if online.size >= args.batch else 0.0
         pi_val = float(pi_loss.detach()) if online.size >= args.batch else 0.0
         if updates != last_eval and updates > 0 and updates % args.eval_every < args.updates_per_iter:
-            outcome, seconds, progress, steps = evaluate(actor, args, device, generator, mean, var)
-            print(f"EVAL updates={updates} outcome={outcome} time={seconds:.2f} progress={progress:.0f}", flush=True)
+            outcome, seconds, progress, steps, rsi_mean = evaluate(ema_actor, args, device, generator, mean, var,
+                                                                  expert_actions)
+            print(f"EVAL updates={updates} outcome={outcome} time={seconds:.2f} progress={progress:.0f} "
+                  f"rsi_mean={rsi_mean:.0f}", flush=True)
             writer.writerow([updates, env_steps, f"{(time.time() - started) / 3600:.3f}", f"{fps:.0f}",
-                             demo.size, online.size, f"{q_val:.4f}", f"{pi_val:.4f}", outcome, f"{seconds:.2f}", f"{progress:.0f}"])
+                             demo.size, online.size, f"{q_val:.4f}", f"{pi_val:.4f}", outcome, f"{seconds:.2f}",
+                             f"{progress:.0f}", f"{rsi_mean:.0f}"])
             log.flush()
             last_eval = updates
             key = (1, -seconds) if outcome == 1 else (0, progress)
             if best_key is None or key > best_key:
                 best_key = key
-                torch.save({"actor": actor.state_dict(), "q1": q1.state_dict(), "q2": q2.state_dict(),
+                torch.save({"actor": actor.state_dict(), "ema_actor": ema_actor.state_dict(),
+                            "q1": q1.state_dict(), "q2": q2.state_dict(),
                             "obs_mean": mean, "obs_var": var, "args": vars(args), "updates": updates},
                            args.out / "best.pt")
         if updates % 100 < args.updates_per_iter:
             print(f"updates={updates} env_steps={env_steps} fps={fps:.0f} online={online.size} "
                   f"q={q_val:.4f} pi={pi_val:.4f} reward={episode_reward.mean():.2f}", flush=True)
-        torch.save({"actor": actor.state_dict(), "q1": q1.state_dict(), "q2": q2.state_dict(),
+        torch.save({"actor": actor.state_dict(), "ema_actor": ema_actor.state_dict(),
+                    "q1": q1.state_dict(), "q2": q2.state_dict(),
                     "obs_mean": mean, "obs_var": var, "args": vars(args), "updates": updates},
                    args.out / "last.pt")
     for env in envs:
