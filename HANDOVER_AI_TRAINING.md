@@ -211,11 +211,21 @@ RSI + `0x54`；2b = 赛道几何观测；2c = 201 GPU learner。当前 2a 的代
   **6016 = 499 m、8000 = 505 m、10016 = 374 m**；q_loss 6–30、pi≈3。
   n-step/BC 让平台从 139 m 抬到 ~500 m，但 actor 仍缓慢掉，**2a 硬验收（≥518 且 1500 m+）未通过**。
 
+**2a-e（2026-12-09，n-step 折扣/奖励/BC-KL/正优势/采样温度修复）**
+
+- 已修：Replay 保存每条样本的 n-step 步数，Q target 用 `gamma**steps`；Demo/Online reward 统一 `/10`；
+  冻结 `bc_ref` 对 demo+online 整个 batch 做 KL（`kl_weight=1.0`）；AWAC 只在 `adv_norm>0` 时给权重；
+  在线采样温度 0.3/0.7 交替。
+- 8 envs、3000 updates smoke：eval **1200=189、1400=737、1600=271、1800=754、2000=274、
+  2200=585、2400=286、2600=473、2800=521、3000=197 m**；q 0.18–1.36、pi≈0.5。
+  没有稳定守住 518，也没有上升趋势；**2a 验收仍未通过，2b 未启动**。
+- 当前判断：修复是正确的（q 不再爆、target 不顶 clamp），但 actor 在 RSI 60%/full-start 40% 的混合
+  下仍会震荡；下一步应提高 full-start 比例（如 50–70%）、冻结 actor 更久/降低 actor lr，或先把
+  actor 限制在 demo 动作，再逐步放开。
+
 **未完成/下一步（按优先级）**
 
-1. **2a 未通过验收**：2a-d 在 8k updates 仍有 505 m、10k 掉到 374 m；n-step/AWAC/BC 20 还不够。
-   下一步需要在 actor 侧加 **BC-KL**（冻结 BC actor，对 demo/online 状态做 KL 锚定）或只允许
-   高优势/ demo 动作更新，而不是继续调 SAC 超参。
+1. **2a 未通过验收**：2a-e 的 eval 仍在 189–754 m 震荡，没有稳定提升。
 3. **2b 赛道几何观测**：用 16–20 个 route 点的 dx/dz/dy、路宽、曲率替换 87..151；
    用新观测重采 91.904 专家数据，训 4 帧几何 BC，彻底关闭 `LINE_OBS=1`。
 4. **2c 201 GPU learner**：202 CPU 的 off-policy fps 只有 1–2.5k；只有 update 成为瓶颈时再启用。

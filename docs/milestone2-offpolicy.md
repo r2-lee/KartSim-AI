@@ -127,3 +127,10 @@ Q 不再爆炸，BC 能在 warmup 和短时间解冻后守住 518 m，但还没�
 
 结论：n-step + AWAC + BC 把解冻后的平台从 139 m 抬到 ~500 m，但仍不能守住 518 m/提升到 1500 m，
 2a 硬验收未通过，未进入 2b。下一步优先 BC-KL 锚定或 actor 只在 demo/高优势样本更新。
+
+## 2a-e（n-step 折扣/奖励/BC-KL/正优势/温度）
+
+- 修复：每条 transition 存 n-step 步数，target 用 `gamma**steps`；reward 统一 `/10`；
+  冻结 `bc_ref` 做全 batch KL；AWAC 只保留 `adv_norm>0`；采样温度 0.3/0.7。
+- 8 envs、3000 updates：eval 189/737/271/754/274/585/286/473/521/197 m；q 0.18–1.36。
+- 没有稳定 518/上升趋势，2a 门未过，2b 未启动。
