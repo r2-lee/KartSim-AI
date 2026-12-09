@@ -33,6 +33,10 @@
   256 等权 **366.5 m**、256 加权 **1028.6 m**。只有 256 加权超过单轨迹 BC 773.5 m，
   但远未达到 3000 m/完赛；多轨迹动作多模态冲突是主因。救数据扫描（dualBoost auto / expertStart 0）
   未能救回 9 条脱轨轨迹。见 A.15。
+- **第 3 步 PPO（几何 + 4 帧 + BC-KL，2026-12-09，未通过）**：Round 0/20/40 精确复现 **1029 m**。
+  修掉 norm clamp、freeze 首轮泄漏、RSI 相对路径三个坑后，`ppo-geom-2` 在 round 60/80 到
+  **963 / 1812 m**，但 round 100–140 又掉回 254–262 m，round 160 回升 979 m；没有稳定 2000–3000 m，
+  median 仍 inf。6 h run 在 round 160 停止。见 A.16。
 - **2b 续二（2026-12-09）**：又修了 CQL 全 batch（改为只算 demo）和 AWAC 减均值（改为严格 advantage>0），
   并加 Q-filtered BC 体检。结果：Q-filtered BC 最好只到 775.3 m（λ=0.05），λ=0.2/0.5 反而掉到 287/227 m；
   用干净 critic（demo-only CQL，Q(expert)+1.42 / Q(random)−14.93）解冻 actor，仍在 1k 内从 773.5 掉到 285 m。
@@ -520,6 +524,59 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
 2. 更实际：用 256 加权 **1028.6 m** 作为 BC init/参考，进入第 3 步 PPO
    （geom obs + 4 帧 + BC-KL + RSI），让 PPO 探索跳出 4 条轨迹的模仿上限。
 3. 2c（201 GPU）仍未启动。
+
+### A.16 第 3 步 PPO：几何 + 4 帧 + BC-KL（2026-12-09，未通过）
+
+**train.py 接入**
+
+- `--geom-obs`：设置 `KART_GEOM_OBS=1`、`KART_LINE_OBS=0`，彻底关掉人类线。
+- `--frame-stack 4`：新增按 env 维护的 `FrameStack`（oldest→newest，4×152=608）；
+  rollout、`drive_race`、warmup 都走同一套栈。
+- `--norm-clamp 10`：BC 训练用的是 clamp 10；`train.py` 默认 clamp 8 会截断 34+ 个归一化特征，
+  Round 0 从 1029 m 掉到 236 m。BC 初始化必须显式传 10。
+- `frame_stack_weights`：BC 的 152 维 `obs_mean/obs_var` tile 到 608；actor 已按 608 输入训练，直接加载；
+  BC checkpoint 没有 `critic.*`，critic 由 40 轮冻结期预热。
+- `--bc-kl 0.5 --bc-kl-decay-hours 6`：冻结 `bc_ref`，在每个 rollout state 上加
+  `KL(bc_ref || pi)`，6 h 线性退火；`bc_kl>0` 时冻结 obs 归一化并跳过随机 warmup。
+- `--finish-bonus 500`：完赛奖励；其余为原生前进米数 + 撞墙/救援惩罚，无 KSV/人类线 pace。
+- **freeze 时序修复**：原来 `bc_schedule["freeze_actor"]` 在 `learn` 之后才置位，Round 1 会先更新一次 actor；
+  现在初始化即 `bool(--freeze-actor-rounds)`，Round 1 起就是 BC。
+
+**三个关键坑**
+
+1. **norm clamp 8 vs 10**：同一 BC checkpoint，`--race` 用 clamp 10 复现 1029 m，训练 eval 用默认 8 只有 236 m。
+2. **freeze 首轮泄漏**：Round 1 偷跑一次 actor 更新，eval 从 1029 掉到 289；修正后 Round 1–40 稳定 1029。
+3. **RSI 相对路径静默失效**：env-server 的 cwd 是 `webclone/KartSim-src/client`；`KART_RSI_ACTIONS` 传相对路径
+   （`selfdrive/...`）时 `existsSync` 失败，RSI 被静默关闭。必须传绝对路径
+   `/home/ndsc/KartSim/kart-train/selfdrive/bc-dataset/expert-93008-actions.u16`。
+
+**运行结果**
+
+- `ppo-geom-1`（RSI 相对路径，实际关闭）：round 60/80/100 det = **242 / 245 / 246 m**，解冻后立即崩；
+  0.39 h 停止。
+- `ppo-geom-2`（RSI 绝对路径，160 envs，BC-KL 0.5，freeze 40，6 h 预算）：
+
+| round | det |
+|---:|---:|
+| 0 / 20 / 40 | **1029 m**（BC 精确复现） |
+| 60 | 963 m |
+| 80 | **1812 m** |
+| 100 | 257 m |
+| 120 | 262 m |
+| 140 | 254 m |
+| 160 | 979 m |
+
+- `median=inf`、`best=None`；round 80 的 1812 m 是几何观测下的最好 deterministic，但随后又崩回 ~260。
+- 0.82 h / round 160 停止（6 h 预算未用完）。
+
+**结论**
+
+- BC 初始化、608 帧堆叠、geometry obs、RSI、BC-KL 链路都已打通；RSI 是解冻后不立刻崩的关键
+  （关闭时 242–246 m，开启后 963–1812 m）。
+- 但 **BC-KL 0.5 不能阻止确定性策略在解冻后崩**：80 轮 1812 m 后仍掉回 254–262 m，160 轮 979 m；
+  没有达到“稳定 2000–3000 m”的门槛。不是 critic 排序问题（A.12/A.13 已修）。
+- 下一步（待定）：KL 提到 1.0–2.0 或加 demo BC CE；降低 actor lr/增加 actor-every；eval 改用 EMA；
+  或从 round 80 的 1812 m checkpoint 继续。2c 未启动。
 
 ### A.8 快速命令
 

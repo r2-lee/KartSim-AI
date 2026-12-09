@@ -201,3 +201,14 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
 - 判断：多轨迹同状态动作多模态冲突，确定性 MLP 平均后闭环掉线。救援扫描（dualBoost auto / expertStart 0）
   未能救回 9 条脱轨轨迹；4 条是当前可用集合。
 - 下一步：用 256 加权 1028.6 m 作 BC init 进 PPO；多轨迹 BC 需条件化/mixture/GRU，不再加大 hidden/权重。
+
+## 第 3 步 PPO：几何 + 4 帧 + BC-KL（2026-12-09）
+
+- `train.py` 新增 `--geom-obs`、`--frame-stack`（per-env 4×152=608）、`--norm-clamp`、`--bc-kl`、
+  `--bc-kl-decay-hours`、`--finish-bonus`；608 维 BC 初始化 tile 归一化并加载 actor，critic 由冻结期预热。
+- 坑：BC 用 clamp 10，train.py 默认 8 会把 Round 0 从 1029 打到 236；freeze 调度必须在 learn 前置位，
+  否则 Round 1 会偷跑一次 actor 更新；`KART_RSI_ACTIONS` 必须绝对路径（env-server cwd 是 client）。
+- `ppo-geom-2`（160 envs，RSI 0.5/1200，BC-KL 0.5，freeze 40）：Round 0/20/40 = 1029 m；
+  60/80 = 963/1812 m；100–140 掉回 254–262 m；160 = 979 m；median inf。
+- 结论：链路打通、RSI 有效，但 BC-KL 0.5 挡不住解冻后的确定性崩溃；未达 2000–3000 m 稳定门槛。
+  下一步考虑 KL 1.0–2.0、demo BC CE、降 actor lr/actor-every 或 EMA eval；2c 未启动。

@@ -431,6 +431,70 @@ class VecEnv:
             w.close()
 
 
+class FrameStack:
+    """Per-env observation history; shape [n, k*dim] with oldest first."""
+
+    def __init__(self, n, k, dim):
+        self.n, self.k, self.dim = n, k, dim
+        self.frames = np.zeros((n, k, dim), dtype=np.float32)
+
+    def reset(self, obs):
+        self.frames[:] = obs[:, None, :]
+        return self.obs()
+
+    def obs(self):
+        return self.frames.reshape(self.n, self.k * self.dim)
+
+    def push(self, obs, done, lo=0, hi=None):
+        hi = self.n if hi is None else hi
+        frames = self.frames[lo:hi]
+        frames[:, :-1] = frames[:, 1:]
+        frames[:, -1] = obs
+        stack = frames.reshape(hi - lo, self.k * self.dim).copy()
+        for i in np.nonzero(done)[0]:
+            frames[i] = obs[i]
+            stack[i] = frames[i].reshape(-1)
+        return stack
+
+    def stack_with(self, obs, lo=0, hi=None):
+        """History plus a hypothetical next obs, without mutating the stack."""
+        hi = self.n if hi is None else hi
+        frames = np.concatenate([self.frames[lo:hi, 1:], obs[:, None, :]], axis=1)
+        return frames.reshape(hi - lo, self.k * self.dim)
+
+    def stack_at(self, idx, obs):
+        """Terminal stacks for a subset of env indices."""
+        frames = np.concatenate([self.frames[idx, 1:], obs[:, None, :]], axis=1)
+        return frames.reshape(len(idx), self.k * self.dim)
+
+
+FRAME_STACK = 1
+NORM_CLAMP = 8.0
+
+
+def frame_stack_weights(weights, k, env_dim):
+    """Adapt a BC checkpoint to a k-frame policy input.
+
+    The normaliser is stored once per env observation; tile it across frames.
+    A 152-input actor is placed in the newest frame block with zero history.
+    """
+    updated = dict(weights)
+    mean, var = weights["obs_mean"], weights["obs_var"]
+    if len(mean) == env_dim:
+        updated["obs_mean"] = mean.repeat(k)
+        updated["obs_var"] = var.repeat(k)
+    elif len(mean) != env_dim * k:
+        raise ValueError(f"cannot tile {len(mean)} observation statistics to {env_dim * k}")
+    actor = weights["actor.0.weight"]
+    if actor.shape[1] == env_dim and k > 1:
+        padded = actor.new_zeros((actor.shape[0], env_dim * k))
+        padded[:, -env_dim:] = actor
+        updated["actor.0.weight"] = padded
+    elif actor.shape[1] != env_dim * k:
+        raise ValueError(f"cannot load actor input {actor.shape[1]} as {env_dim * k}")
+    return updated
+
+
 def pipeline_groups(workers, groups):
     """Split env processes into contiguous groups that take turns: one simulates while the next gets its actions."""
     groups = max(1, min(groups, workers))
@@ -539,7 +603,7 @@ class Policy(nn.Module):
         self.obs_count.copy_(total)
 
     def norm(self, obs):
-        return ((obs - self.obs_mean) / (self.obs_var.sqrt() + 1e-6)).clamp(-8, 8)
+        return ((obs - self.obs_mean) / (self.obs_var.sqrt() + 1e-6)).clamp(-NORM_CLAMP, NORM_CLAMP)
 
     def dists(self, x):
         # Argument validation forces a GPU sync per head on every call; the logits come straight from the network.
@@ -627,14 +691,16 @@ def race(policy, env, device, deterministic, repeat, stop_file=None):
 
 def drive_race(policy, env, device, deterministic, repeat):
     """One full race from the official start. Returns (outcome, seconds, progress m, what the driver did, collisions)."""
-    obs = env.reset()
+    obs_raw = env.reset()
+    frame = FrameStack(1, FRAME_STACK, env.obs_dim) if FRAME_STACK > 1 else None
+    obs = frame.reset(obs_raw) if frame is not None else obs_raw
     counts = {"boosters": 0, "mini_boosts": 0, "exceeds": 0}
     was = {"boosters": 0.0, "mini_boosts": 0.0, "exceeds": 0.0}
     space_held = space_presses = 0
     was_space = 0
     collisions, touching = 0, False
     drifting = steps = 0
-    previous = obs[0].copy()
+    previous = obs_raw[0].copy()
     last_charge = last_use = final_500_at = None
     while True:
         action, _, _ = policy.act(torch.from_numpy(obs).to(device), deterministic)
@@ -646,10 +712,14 @@ def drive_race(policy, env, device, deterministic, repeat):
         if space and not was_space:
             space_presses += 1
         was_space = space
-        obs, final, tail = env.step(encode(action))
+        obs_raw, final, tail = env.step(encode(action))
+        if frame is not None:
+            obs = frame.push(obs_raw, tail[:, 1])
+        else:
+            obs = obs_raw
         # VecEnv resets finished karts before returning obs. The terminal decision's
         # contact flag survives only in final; count it before returning the result.
-        result_obs = final if tail[0, 1] != 0 else obs
+        result_obs = final if tail[0, 1] != 0 else obs_raw
         contact = bool(result_obs[0, OBS_WALL] > 0.5)
         collisions += contact and not touching
         touching = contact
@@ -766,6 +836,8 @@ def main():
                     help="GAE lambda per decision (default 0.95 at --repeat 2, scaled to the same horizon in seconds)")
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--entropy", type=float, default=0.01)
+    ap.add_argument("--finish-bonus", type=float, default=0.0,
+                    help="reward added once when a race finishes (0 = off; 500 matches the shipped checkpoint bonus)")
     ap.add_argument("--reverse-start", action="store_true",
                     help="new run: practice starts face backward, with reverse-biased initialization and warmup")
     ap.add_argument("--epochs", type=int, default=4)
@@ -794,6 +866,16 @@ def main():
                     help="hours over which --bc-weight decays to 0 (0 keeps it constant)")
     ap.add_argument("--freeze-actor-rounds", type=int, default=0,
                     help="with --bc-data: update only the critic for this many rounds, keeping the BC actor intact")
+    ap.add_argument("--geom-obs", action="store_true",
+                    help="set KART_GEOM_OBS=1 and KART_LINE_OBS=0 (track geometry instead of the human line)")
+    ap.add_argument("--frame-stack", type=int, default=1,
+                    help="stack this many 152-dim observations into the policy input (4 = 608)")
+    ap.add_argument("--norm-clamp", type=float, default=8.0,
+                    help="clip normalized observations to [-x, x]; BC checkpoints were trained at 10")
+    ap.add_argument("--bc-kl", type=float, default=0.0,
+                    help="weight of the frozen-BC KL anchor on every rollout state (requires --init)")
+    ap.add_argument("--bc-kl-decay-hours", type=float, default=0.0,
+                    help="hours over which --bc-kl decays to 0 (0 keeps it constant)")
     ap.add_argument("--init", default="",
                     help="start from the network in this file (another run's best.pt or last.pt); counters start at zero")
     ap.add_argument("--reset-ret-norm", action="store_true",
@@ -850,10 +932,17 @@ def main():
     ap.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto",
                     help="compute device (default: CUDA when available, else the Apple GPU for the network update, else CPU)")
     args = ap.parse_args()
-    global HELD_PULSE
+    global HELD_PULSE, FRAME_STACK, NORM_CLAMP
     HELD_PULSE = args.held_pulse
+    FRAME_STACK = args.frame_stack
+    NORM_CLAMP = args.norm_clamp
     if args.held_pulse and args.repeat != 1:
         ap.error("--held-pulse requires --repeat 1 (16 ms decisions)")
+    if args.frame_stack < 1:
+        ap.error("--frame-stack must be at least 1")
+    if args.geom_obs:
+        os.environ["KART_GEOM_OBS"] = "1"
+        os.environ["KART_LINE_OBS"] = "0"
 
     def specified(flag):
         return any(arg == flag or arg.startswith(flag + "=") for arg in sys.argv[1:])
@@ -1106,14 +1195,18 @@ def main():
                               held_pulse=args.held_pulse)])
 
     eval_env = make_eval_env()
-    policy = Policy(eval_env.obs_dim, heads=heads, reverse_start=args.reverse_start and checkpoint is None).to(device)
+    input_dim = eval_env.obs_dim * FRAME_STACK
+    policy = Policy(input_dim, heads=heads, reverse_start=args.reverse_start and checkpoint is None).to(device)
     if weights is not None:
-        weights = observation_weights(weights, eval_env.obs_dim, expand=not args.resume)
+        if FRAME_STACK > 1:
+            weights = frame_stack_weights(weights, FRAME_STACK, eval_env.obs_dim)
+        else:
+            weights = observation_weights(weights, eval_env.obs_dim, expand=not args.resume)
     optim = torch.optim.Adam(policy.parameters(), lr=args.lr, eps=1e-5)
     state = {"steps": 0, "rounds": 0, "best": None, "farthest_m": 0.0,
              "ret_mean": 0.0, "ret_var": 1.0, "ret_count": 1e-4}
     bc_obs = bc_states = bc_class_weights = None
-    bc_schedule = {"weight": 0.0, "freeze_actor": False}
+    bc_schedule = {"weight": 0.0, "freeze_actor": bool(args.freeze_actor_rounds), "kl": 0.0}
     if args.bc_data:
         if not args.held_pulse:
             ap.error("--bc-data is only used with --held-pulse")
@@ -1167,6 +1260,15 @@ def main():
         print(f"started from {args.init}: {ckpt['state']['steps']} decisions, best race {ckpt['state']['best']} s", flush=True)
         if saved_heads != heads:
             print("expanded steering from 3 to 4 choices: original action IDs and deterministic choices preserved; left+right starts with low probability", flush=True)
+    bc_ref = None
+    if args.bc_kl > 0:
+        if not args.init:
+            ap.error("--bc-kl requires --init with a BC policy")
+        bc_ref = copy.deepcopy(policy).eval()
+        for parameter in bc_ref.parameters():
+            parameter.requires_grad_(False)
+        bc_schedule["kl"] = args.bc_kl
+        print(f"BC KL anchor: weight {args.bc_kl:g} -> 0 in {args.bc_kl_decay_hours:g} h", flush=True)
     if args.resume and checkpoint is not None:
         ckpt = checkpoint
         policy.load_state_dict(weights)
@@ -1207,7 +1309,7 @@ def main():
     remote = accept_remote(args.remote_port, args.remote_workers, args.remote_wait, out / "STOP") if args.remote_workers else []
     env = VecEnv([make_worker(i) for i in range(args.workers)] +
                  [make_worker(args.workers + i, connection) for i, connection in enumerate(remote)])
-    B, T, D = env.total, args.rollout, env.obs_dim
+    B, T, D = env.total, args.rollout, env.obs_dim * FRAME_STACK
     groups = pipeline_groups(len(env.workers), args.pipeline)
     spans = [(lo * env.n, hi * env.n) for lo, hi in groups]
     print(f"map={args.map} track={track} lapLength={env.lap_length:.0f} m envs={B} obsDim={D} device={device} "
@@ -1237,8 +1339,10 @@ def main():
     returns_acc = np.zeros(B, dtype=np.float64)
     # The random warm-up drive is acting too: with a split device it stays on the CPU.
     warm_device = torch.device("cpu") if split else device
-    obs = torch.from_numpy(env.reset()).to(warm_device)
-    if state["steps"] == 0 and not args.bc_data:
+    reset_obs = env.reset()
+    frames = FrameStack(B, FRAME_STACK, env.obs_dim) if FRAME_STACK > 1 else None
+    obs = torch.from_numpy(frames.reset(reset_obs) if frames is not None else reset_obs).to(warm_device)
+    if state["steps"] == 0 and not args.bc_data and args.bc_kl <= 0:
         # Standing starts alone make a useless normaliser (every speed is zero): drive a little first.
         warm = [obs]
         for _ in range(150):
@@ -1252,10 +1356,12 @@ def main():
             else:
                 warm_accel = 2 if args.reverse_start else 1
                 action[:, 1] = torch.where(torch.rand(B, device=warm_device) < 0.8, warm_accel, action[:, 1])
-            obs = torch.from_numpy(env.step(encode(action))[0]).to(warm_device)
+            next_raw, _, tail = env.step(encode(action))
+            obs = torch.from_numpy(frames.push(next_raw, tail[:, 1]) if frames is not None else next_raw).to(warm_device)
             warm.append(obs)
         policy.update_norm(torch.cat(warm).to(device))
-        obs = torch.from_numpy(env.reset()).to(warm_device)
+        reset_obs = env.reset()
+        obs = torch.from_numpy(frames.reset(reset_obs) if frames is not None else reset_obs).to(warm_device)
     # With --async-update a CPU copy of the policy drives the next round while a thread updates the network.
     # A split device always drives with a CPU copy, refreshed after every update.
     separate_actor = args.async_update or split
@@ -1309,6 +1415,17 @@ def main():
                                                 weight=bc_class_weights[h].to(device))
                                 for h in range(len(heads))) / len(heads)
                     loss = loss + bc_schedule["weight"] * bc_ce
+                if bc_ref is not None and bc_schedule["kl"] > 0 and not bc_schedule["freeze_actor"]:
+                    anchor_x = policy.norm(flat_obs[idx])
+                    with torch.no_grad():
+                        ref_logits = bc_ref.actor(anchor_x)
+                    logits = policy.actor(anchor_x)
+                    ref_parts = ref_logits.split(heads, dim=-1)
+                    parts = logits.split(heads, dim=-1)
+                    kl = sum(F.kl_div(F.log_softmax(parts[h], -1),
+                                      F.softmax(ref_parts[h], -1), reduction="batchmean")
+                             for h in range(len(heads))) / len(heads)
+                    loss = loss + bc_schedule["kl"] * kl
                 optim.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(policy.parameters(), 0.5)
@@ -1324,7 +1441,8 @@ def main():
                     break
             if kl_stopped:
                 break
-        policy.update_norm(flat_obs)
+        if args.bc_kl <= 0:
+            policy.update_norm(flat_obs)
         return kls, v_losses, entropies
 
     started = time.time()
@@ -1433,8 +1551,11 @@ def main():
                 sim_s += time.time() - tick
                 part_cut = np.nonzero(tail[lo:hi, 1] == 2)[0]
                 if len(part_cut):  # time limit: the race would have gone on, so bootstrap from the last state
-                    bootstrap.append((lo + part_cut, actor.value(torch.from_numpy(part_final[part_cut]).to(act_device))))
-                current = torch.from_numpy(part_nxt).to(act_device)
+                    cut_final = (frames.stack_at(lo + part_cut, part_final[part_cut])
+                                 if frames is not None else part_final[part_cut])
+                    bootstrap.append((lo + part_cut, actor.value(torch.from_numpy(cut_final).to(act_device))))
+                current = torch.from_numpy(frames.push(part_nxt, tail[lo:hi, 1], lo, hi)
+                                           if frames is not None else part_nxt).to(act_device)
                 next_obs[lo:hi] = current
                 if t + 1 < T:
                     launch(group, t + 1, current)
@@ -1452,8 +1573,11 @@ def main():
             state["ret_var"] = (state["ret_var"] * old_count + batch_var * n +
                                 delta * delta * old_count * n / total) / total
             state["ret_count"] = total
-            scaled = torch.from_numpy(reward / (state["ret_var"] ** 0.5 + 1e-8)).float().to(act_device)
             ended = np.nonzero(done)[0]
+            if args.finish_bonus and len(ended):
+                finished = ended[tail[ended, 2] == 1]
+                reward[finished] += args.finish_bonus
+            scaled = torch.from_numpy(reward / (state["ret_var"] ** 0.5 + 1e-8)).float().to(act_device)
             if len(ended):
                 returns_acc[ended] = 0
                 for i in ended:
@@ -1491,6 +1615,9 @@ def main():
         if bc_obs is not None:
             bc_schedule["weight"] = (args.bc_weight if args.bc_decay_hours <= 0 else
                                      max(0.0, args.bc_weight * (1 - hours / args.bc_decay_hours)))
+        if bc_ref is not None:
+            bc_schedule["kl"] = (args.bc_kl if args.bc_kl_decay_hours <= 0 else
+                                 max(0.0, args.bc_kl * (1 - hours / args.bc_kl_decay_hours)))
         speed = float(np.sum(ep_m) / max(np.sum(ep_s), 1e-6)) if ep_m else 0.0
         episodes = max(1, len(ep_m))
         row = [state["rounds"], state["steps"], f"{hours:.3f}", f"{fps:.0f}", f"{speed:.2f}", f"{np.mean(ep_m) if ep_m else 0:.0f}",
