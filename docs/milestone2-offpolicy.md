@@ -180,3 +180,13 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
 - 解冻 actor：fixed2（旧 critic）285/204/204/236/745/236 m；fixed3（干净 critic）285/239/715/257/400 m；
   两次都在 1k 内从 773.5 掉到 285 左右。
 - 结论：问题在 AWAC actor 更新/单条专家轨迹，不在 Q；切 DAgger/多轨迹恢复数据，2c 未启动。
+
+## 多轨迹回放与数据集（2026-12-09）
+
+- `figure/` 的 13 条轨迹（village_R01 / kart 1636 / 2 圈）经 `bc_collect_multi.py --geom-obs` 批量回放：
+  **4 条精确完赛**（93.008 / 94.496 / 97.984 / 99.952 s），9 条在 6–92 s 处脱轨；3 条 8 ms 轨迹
+  合并到 16 ms 后仍早期脱轨。
+- `bc_collect.py --reference` 改为可选；`bc_collect_multi.py` 只保留 outcome=1 且时间误差 ≤200 ms 的轨迹。
+- 数据集 `multi-13-geom.npz`：24,090 帧 / 4 条，带 `traj_id/traj_start/traj_len/traj_race_s`；
+  4 帧堆叠必须按 `traj_id` 分段，不能跨轨迹。
+- 多轨迹 4 帧几何 BC（hidden 512、等权 vs 成绩加权）待确认后开始。

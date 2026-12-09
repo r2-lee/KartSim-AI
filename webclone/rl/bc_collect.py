@@ -30,11 +30,11 @@ CLIENT = ROOT / "webclone" / "KartSim-src" / "client"
 OBS_DIM = 152
 
 
-def env_server_argv(reference: Path, max_steps: int) -> list[str]:
+def env_server_argv(reference: Path | None, max_steps: int) -> list[str]:
     return [
         "village_R01-track.1s", "practiceV1-param.xml", "1", "1", "train", "1", str(max_steps), "1.0", "2",
         "0", "0", "0.4", "-1", "1636", "0", "-1", "-1", "0", "0", "1", "0", "0", "0", "0", "0", "0", "0", "0",
-        "0", "7", "国服", str(reference), "0", "0", "", "", "0", "0", "0", "0", "0",
+        "0", "7", "国服", "" if reference is None else str(reference), "0", "0", "", "", "0", "0", "0", "0", "0",
     ]
 
 
@@ -51,7 +51,7 @@ def read_step(stream) -> tuple[np.ndarray, float, float, float, float, float, fl
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--fingering", type=Path, required=True)
-    ap.add_argument("--reference", type=Path, required=True)
+    ap.add_argument("--reference", type=Path, default=None)
     ap.add_argument("--out", type=Path, default=ROOT / "results" / "bc-dataset" / "expert.npz")
     ap.add_argument("--limit", type=int, default=0, help="stop after this many ticks (0 = all)")
     ap.add_argument("--geom-obs", action="store_true", help="collect KART_GEOM_OBS=1 instead of line obs")
@@ -140,7 +140,7 @@ def main() -> int:
     )
     meta = {
         "fingering": str(args.fingering),
-        "reference": str(args.reference),
+        "reference": "" if args.reference is None else str(args.reference),
         "track": data.get("race", {}).get("trackId"),
         "kart": data.get("race", {}).get("kart", {}).get("itemId"),
         "ticks": len(observations),

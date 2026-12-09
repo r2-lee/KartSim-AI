@@ -26,6 +26,9 @@
   Step 1（冻结 actor 5k）通过：Q(expert) **+1.51**、Q(random) **−11.36**、排序正确率 **100%**、Q-MC corr **0.825**。
   Step 2 解冻后 2k 到 **1326 m**（首次超过 BC 773.5），但 3k–7k 又掉到 222–236 m；此时 critic 仍健康
   （Q(expert) +2.35 vs Q(random) −14.93，corr 0.971）。**问题在 actor 更新，不在 critic；2b 仍未通过。** 详见 A.12。
+- **多轨迹数据（2026-12-09）**：`figure/` 的 13 条轨迹批量回放，只有 **4 条精确完赛**
+  （93.008 / 94.496 / 97.984 / 99.952 s），9 条在 6–92 s 处脱轨；已合并
+  `multi-13-geom.npz`（24,090 帧、4 条、带 `traj_id` 边界）。多轨迹 BC 尚未开始，见 A.14。
 - **2b 续二（2026-12-09）**：又修了 CQL 全 batch（改为只算 demo）和 AWAC 减均值（改为严格 advantage>0），
   并加 Q-filtered BC 体检。结果：Q-filtered BC 最好只到 775.3 m（λ=0.05），λ=0.2/0.5 反而掉到 287/227 m；
   用干净 critic（demo-only CQL，Q(expert)+1.42 / Q(random)−14.93）解冻 actor，仍在 1k 内从 773.5 掉到 285 m。
@@ -418,6 +421,57 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
 - critic 健康（排序 100%、corr 0.97–0.825），Q-filtered BC 推不过 773.5；干净 critic + 两处修复后
   AWAC actor 仍在 1k 内退化。**问题在 actor 更新目标/单条专家轨迹数据，不在 Q。**
 - 按计划切 **DAgger / 多轨迹恢复数据**，不再调 KL/lr；2c（201 GPU）仍未启动。
+
+### A.14 多轨迹回放与数据集（2026-12-09，4/13 通过）
+
+**来源**：`figure/` 下 13 个 `kart-ai-live-trajectory-v1` JSON（全部 village_R01 / kart 1636 / 2 圈；
+其中 3 个是 8 ms 采样，其余 16 ms）。
+
+**做法**
+
+- 新增 `webclone/rl/bc_collect_multi.py`：逐条调用 `bc_collect.py --geom-obs` 回放；
+  8 ms 轨迹按 16 ms 合并（两个 8 ms tick 的 edges 合并，Held+Pulse 编码失败则退化为取偶数 tick）；
+  只保留 `outcome==1` 且回放时间与源成绩误差 ≤200 ms 的轨迹。
+- `bc_collect.py` 的 `--reference` 改为可选（默认空），几何观测回放不再依赖旧 KSV 参考线。
+
+**回放结果（13 条）**
+
+| 源文件 | 采样 | 结果 | 回放 / 源时间 |
+|---|---:|---|---|
+| `highway_...93.008s...` | 16 ms | **KEEP** | 93.008 / 92.992 s |
+| `stage2_step775102464_94.496s` | 16 ms | **KEEP** | 94.496 / 94.480 s |
+| `stage2_step147824640_97.984s` | 16 ms | **KEEP** | 97.984 / 97.968 s |
+| `stage2_step157544448_7421m` | 16 ms | **KEEP** | 99.952 / 99.936 s |
+| `01m42.336-兩圈零碰牆` | 16 ms | DROP outcome=3 | 5783 ticks（约 92.5 s 处 stuck） |
+| `best_clean_s2_01m36s09` | 16 ms | DROP outcome=4 | 4220 ticks（约 67.5 s） |
+| `best_clean_s2_01m37s39` | 16 ms | DROP outcome=4 | 2832 ticks（约 45.3 s） |
+| `village_R01_...01m31s82` | 16 ms | DROP outcome=4 | 3600 ticks（约 57.6 s） |
+| `village_R01_k1636_DriftNeuron_98.896` | 16 ms | DROP outcome=4 | 1023 ticks（约 16.4 s） |
+| `WhiteKnightXUN_Stock_103200` | 16 ms | DROP outcome=4 | 526 ticks（约 8.4 s） |
+| `k1636_v170_93008` | 8 ms | DROP outcome=4 | 819 ticks（约 13.1 s） |
+| `snapshot_1m31s408` | 8 ms | DROP outcome=4 | 391 ticks（约 6.3 s） |
+| `village_R01_...ms8...01m35s08` | 8 ms | DROP outcome=4 | 412 ticks（约 6.6 s） |
+
+- 结论：**4/13 精确完赛**，都是 16 ms 轨迹（93.0/94.5/98.0/99.9 s，速度覆盖仍不错）；
+  9 条 open-loop 回放脱轨，早期/中后期都有。8 ms 的 3 条即使合并到 16 ms 也全部早期脱轨。
+- 脱轨原因尚未最终定位：可能是录制 build/physics 帧率、起步计时偏移或双喷处理不同；
+  不是 geometry 观测问题（4 条 geometry 回放与源时间误差均 16 ms）。
+
+**数据集**
+
+- `selfdrive/bc-dataset/multi-13-geom.npz`：**24,090 帧 / 4 条轨迹**，每条都已完赛。
+- 字段：`obs[24090,152]`、`states[24090,7]`、`actions[24090]`、`reward/done/outcome/progress/raceMs/timeMs`，
+  以及 `traj_id[24090]`、`traj_start[4]`、`traj_len[4]`、`traj_race_s[4]`、`traj_name[4]`。
+- 边界校验：`traj_start=[0,5813,11937,18184]`、`traj_len=[5813,6124,6247,5906]`；
+  4 条 `done/outcome=(1,1)`；geometry 段有限、std 0.454。
+- **切 4 帧堆叠时必须按 `traj_id` 分段**，每条轨迹前 3 帧重复自己的第 0 帧，禁止跨轨迹拼接。
+
+**下一步（待确认）**
+
+- 用这 4 条（24k 帧）训 4 帧几何 BC：per-trajectory 堆叠、hidden 512、等权 vs 成绩加权
+  （`w=exp(-0.2*(race_s-91.0))`），然后用 `bc_race.py` 测闭环。
+- 由于只有 4/13，先确认是直接用这 4 条，还是先补做脱轨轨迹的录制设置排查（8 ms / 起步偏移 / 双喷）。
+  多轨迹 BC 尚未开始。
 
 ### A.8 快速命令
 
