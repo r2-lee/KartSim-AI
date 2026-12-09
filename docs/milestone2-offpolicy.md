@@ -146,3 +146,15 @@ Q 不再爆炸，BC 能在 warmup 和短时间解冻后守住 518 m，但还没�
 full-start 474/623/750/554/330/736/752/499/743/866；rsi_mean 436/458/494/473/517/421/465/529/516/478。
 best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 330–866 震荡、rsi_mean 不单调。
 2a 严格验收未过；可作为“条件通过”进入 2b，并继续监控 EMA/full-start。
+
+## 2b（赛道几何观测 + 4 帧几何 BC，2026-12-09，未通过）
+
+- `KART_GEOM_OBS=1`：10 m 中心线表，12 前视点 × (dx,dz,dy,leftW,rightW) + 5 local；专家回放仍 91.904 s。
+- `expert-91904-geom.npz` 5744 条；4 帧几何 BC val loss 0.1549（单帧线 BC 0.163）。
+- 修掉两个推理 bug：608 维 BC 初始化的 `actor.*`→`net.*` 键名（之前静默加载 0 参数，eval 80 m）；
+  `bc_race.py` 初始帧未归一化（几何 BC 400.9 m → 773.5 m，与 off-policy 的 BC 初始化 773 m 一致）。
+- 2b off-policy（8 envs，20k updates）：EMA full-start 191–728 m，从未超过 BC 773.5 m；rsi_mean 310–400，
+  低于 BC 393。**2b 门槛未通过。**
+- 诊断：专家状态上 Q(expert) ≈ −22.4、Q(BC) ≈ −22.4、Q(random) ≈ −17.0，critic 把随机动作排得更高；
+  AWAC 正优势权重因此把 actor 推离 BC。先修 critic（demo-only/CQL/BCQ，验收 Q(expert)>Q(random)），
+  再解冻 actor；critic 未修好前不要进 2c。

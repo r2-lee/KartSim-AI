@@ -18,6 +18,10 @@
 - **里程碑 2（off-policy）2a 已实现并试跑但暂停**：帧堆叠 + Demo/Online replay + factorized Discrete SAC + RSI；
   修掉了 `done=2` 截断被当成 terminal 的 Q bug，但 SAC actor 仍会把 BC 初始化冲掉（2a-c eval 6016 = 139 m）。
   已按用户要求停止，见 A.10。
+- **里程碑 2b（几何观测）已实现但未通过**：`KART_GEOM_OBS=1` + 4 帧几何 BC 完成，专家回放仍精确 91.904 s；
+  几何 BC 闭环 **773.5 m**（修复 `bc_race` 初始帧 bug 后）。但 2b off-policy 20k updates 的 EMA full-start
+  最高 728 m、末点 241 m，`rsi_mean` 310–400，始终没超过 BC 基准；诊断发现 critic 把随机动作排得比专家动作高
+  （Q(random) −17 vs Q(expert) −22），AWAC 把 actor 推离 BC。详见 A.11。
 
 ### A.2 代码与仓库
 
@@ -238,10 +242,10 @@ RSI + `0x54`；2b = 赛道几何观测；2c = 201 GPU learner。当前 2a 的代
 **未完成/下一步（按优先级）**
 
 1. **2a 未通过验收**：2a-f 末点改善但 full-start 仍 272–750 震荡，rsi_mean 436→494。
-3. **2b 赛道几何观测**：用 16–20 个 route 点的 dx/dz/dy、路宽、曲率替换 87..151；
-   用新观测重采 91.904 专家数据，训 4 帧几何 BC，彻底关闭 `LINE_OBS=1`。
-4. **2c 201 GPU learner**：202 CPU 的 off-policy fps 只有 1–2.5k；只有 update 成为瓶颈时再启用。
-5. **单帧/MLP 时序问题**：即使帧堆叠，MLP 仍无时序记忆；需要 GRU 或更多专家轨迹。
+2. **2b 赛道几何观测（已实现，未通过）**：几何观测/4 帧 BC 已完成；pure BC 773.5 m，但 off-policy
+   EMA 最高 728 m、20k 末点 241 m，未超过 BC 基准；critic 排序反了。**先解决 A.11 的 critic 问题，再进 2c。**
+3. **2c 201 GPU learner**：202 CPU 的 off-policy fps 只有 1–2.5k；只有 update 成为瓶颈时再启用。
+4. **单帧/MLP 时序问题**：即使帧堆叠，MLP 仍无时序记忆；需要 GRU 或更多专家轨迹。
 
 **代码/提交**
 
@@ -249,6 +253,62 @@ RSI + `0x54`；2b = 赛道几何观测；2c = 201 GPU learner。当前 2a 的代
 - 提交：`f42093c`、`cb6a795`、`fee1ac8`、`08560ca`、`d1f8136`、`b637da2`；本次 2a-fix 提交见最新 commit。
 - 202 日志：`selfdrive/offpolicy-2a*.log`、`selfdrive/offpolicy-fix-smoke*.log`；
   checkpoint 在 `selfdrive/offpolicy-2a*/`、`offpolicy-fix-smoke*/`；所有训练进程已停止。
+
+### A.11 里程碑 2b：赛道几何观测与 4 帧几何 BC（2026-12-09，未通过）
+
+**实现**
+
+- `kartrl.ts` 新增 `KART_GEOM_OBS=1`：预采样一圈中心线表（每 10 m，位置、切线、左右墙宽、带符号曲率）。
+  观测槽 87..151 改为 **12 个前视点 × 5 维**（dx/100、dz/100、dy/30、leftW/20、rightW/20）+
+  **5 个 local**（横向偏移、左右余量、30 m/80 m 内最大曲率）；关闭时保持原 line obs 不变。
+- 宽度射线用 `surface.queryBest(..., true)`（包含墙），上限 30 m；起点左右各约 15 m。
+- `bc_collect.py --geom-obs` 重采专家：`expert-91904-geom.npz`，5744 条；专家回放仍 **精确 91.904 s**。
+- `bc_pretrain.py --frame-stack 4`（608 维输入）训练几何 BC：**val loss 0.1549**（单帧线 BC 0.163），
+  逐头 val acc 0.88–1.0。
+- `train_offpolicy.py --geom-obs` + 608 维 `--bc-init`；`bc_race.py` 支持 `frameStack`/geometry。
+
+**修掉的两个推理 bug**
+
+1. **608 维 BC 初始化静默加载 0 个参数**：BC checkpoint 的键是 `actor.0.weight`，`Actor` 模块的键是
+   `net.0.weight`；`load_state_dict(..., strict=False)` 不做名称映射，导致 eval 用随机策略（80 m）。
+   修复：`actor.` → `net.` 前缀映射，并检查 missing/unexpected keys；修复后 eval 773 m。
+2. **`bc_race.py` 初始 4 帧用了未归一化的 raw obs**；改为归一化后，几何 BC 闭环从 **400.9 m → 773.5 m**，
+   与 `train_offpolicy` 的 BC 初始化评估（773 m）一致。之前的 400.9 m 是推理 bug，不是几何观测的问题。
+
+**2b off-policy 短跑（2026-12-09，已停止）**
+
+- 配置：8 envs、4 帧几何 obs、BC init、RSI 0.4/1200 ticks、KL 2.0、BC CE 2.0、actor lr 1e-5、
+  actor-every 3、EMA tau 0.01、20k updates（0.23 h）。
+- BC 基准：full-start **773.5 m**，`rsi_mean` **393**。
+- EMA full-start（1k→20k）：
+  191 / 257 / 709 / 221 / 709 / 400 / 710 / 241 / 402 / 402 / 708 / 225 / 240 / 400 / 728 / 237 / 241 /
+  401 / 241 / 241 m；**从未超过 773.5 m**，末点 241 m。
+- `rsi_mean`：400 / 394 / 357 / 315 / 378 / 330 / 397 / 383 / 380 / 395 / 310 / 369 / 356 / 368 / 345 /
+  341 / 354 / 317 / 330 / 323；低于 BC 的 393。
+- 结论：**2b 门槛未通过**（EMA 没有稳步高于 4 帧几何 BC 基准）。
+
+**关键诊断：critic 排序反了**
+
+在专家 5744 个状态上（BC argmax 与专家动作一致率 95.5%），用 `offpolicy-2b/best.pt`（15k updates）：
+
+| 动作 | Q mean | Q median |
+|---|---:|---:|
+| 专家动作 | **−22.4** | −25.9 |
+| BC argmax | **−22.4** | −25.9 |
+| 随机动作 | **−17.0** | −19.4 |
+
+- `frac Q(expert) > Q(BC) = 0.118`；Q 在专家起点约 **−31**，而专家轨迹折扣回报约 **+1.8**（不含终点 +50）；
+  Q 只在终点附近升到 +40（+50 完赛奖励）。
+- 因此 AWAC 的正优势权重更偏向随机/在线动作，actor 被推离 BC；这是 200–730 m 震荡、始终低于 BC 的直接原因。
+- 可能根因（尚未验证）：online 的 stall/撞墙惩罚让 Q 在失败状态学到较大负值，50% demo 监督不足以把专家状态
+  拉回正；target 自举形成负值固定点。**不要再用这个 critic 直接解冻 actor，也不要先进 2c。**
+
+**下一步（按优先级）**
+
+1. 先修 critic：用 demo-only 或 CQL/BCQ 约束 Q，验收条件是 **Q(expert) > Q(random)** 且专家状态 Q 与
+   Monte-Carlo 回报同号；再解冻 actor。
+2. 若单条专家轨迹仍不够，改用 DAgger 恢复数据或多条专家轨迹，再谈 off-policy。
+3. 2c（201 GPU learner）必须等 critic 排序正确后再上，否则只会放大同一问题。
 
 ### A.8 快速命令
 

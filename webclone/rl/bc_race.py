@@ -65,8 +65,12 @@ def main() -> int:
         process.stdin.write(b"\x52")
         process.stdin.flush()
         obs = np.frombuffer(process.stdout.read(n * obs_dim * 4), dtype=np.float32).copy()
+        # Match training: every initial history slot is the normalized first
+        # observation, not the raw one (raw values leak unnormalized inputs
+        # into the first few decisions).
+        normalized = np.clip((obs - mean) / np.sqrt(var), -10, 10).astype(np.float32)
         frames = np.zeros((1, frame_stack, 152), dtype=np.float32)
-        frames[:] = obs[None, None, :]
+        frames[:] = normalized[None, None, :]
         steps = 0
         while steps < args.max_steps:
             normalized = np.clip((obs - mean) / np.sqrt(var), -10, 10).astype(np.float32)

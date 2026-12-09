@@ -372,8 +372,14 @@ def main() -> int:
         mean, var = bc_mean, np.maximum(bc_var, 1e-6)
         bc_dim = bc["actor.0.weight"].shape[1]
         if bc_dim == stack_dim:
-            actor.load_state_dict({key: value for key, value in bc.items() if key.startswith("actor.")},
-                                  strict=False)
+            # BC checkpoints use "actor.N.*"; Actor exposes the same layers as
+            # "net.N.*".  strict=False does not map names, so rewriting the
+            # prefix is required or nothing is loaded.
+            bc_state = {key.replace("actor.", "net.", 1): value
+                        for key, value in bc.items() if key.startswith("actor.")}
+            missing = actor.load_state_dict(bc_state, strict=False)
+            if missing.missing_keys or missing.unexpected_keys:
+                raise SystemExit(f"BC actor keys do not match: {missing}")
             print(f"initialized Actor from {args.bc_init} (full {bc_dim}-input stack)", flush=True)
         elif bc_dim == OBS_DIM:
             offset = (args.frame_stack - 1) * OBS_DIM
