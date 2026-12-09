@@ -189,7 +189,7 @@ class QNet(nn.Module):
         return self.net(x).view(-1, H, S)
 
 
-def demo_transitions(path: Path, frame_stack: int, line_obs: bool, gamma: float,
+def demo_transitions(path: Path, frame_stack: int, line_obs: bool, geom_obs: bool, gamma: float,
                      mean: np.ndarray, var: np.ndarray, n_step: int = 10):
     data = np.load(path)
     obs = data["obs"].astype(np.float32)
@@ -199,7 +199,7 @@ def demo_transitions(path: Path, frame_stack: int, line_obs: bool, gamma: float,
     # so demo and online targets share one scale.
     rewards = data["reward"].astype(np.float32).copy() / 10.0
     rewards[done == 1] += 50.0
-    if not line_obs:
+    if not line_obs and not geom_obs:
         obs[:, 87:] = 0.0
     obs = np.clip((obs - mean) / np.sqrt(var), -10, 10).astype(np.float32)
     n = len(obs)
@@ -291,6 +291,7 @@ def main() -> int:
     ap.add_argument("--envs", type=int, default=8)
     ap.add_argument("--frame-stack", type=int, default=4)
     ap.add_argument("--line-obs", action="store_true")
+    ap.add_argument("--geom-obs", action="store_true")
     ap.add_argument("--rsi-actions", default="")
     ap.add_argument("--rsi-probability", type=float, default=0.7)
     ap.add_argument("--rsi-episode-steps", type=int, default=1200)
@@ -326,6 +327,7 @@ def main() -> int:
     if args.rsi_actions:
         os.environ["KART_RSI_ACTIONS"] = args.rsi_actions
     os.environ["KART_LINE_OBS"] = "1" if args.line_obs else "0"
+    os.environ["KART_GEOM_OBS"] = "1" if args.geom_obs else "0"
     expert_actions = (np.fromfile(args.rsi_actions, dtype="<u2")
                       if args.rsi_actions and Path(args.rsi_actions).is_file() else None)
 
@@ -354,7 +356,7 @@ def main() -> int:
     opt_q = torch.optim.Adam(list(q1.parameters()) + list(q2.parameters()), lr=args.q_lr)
 
     demo_raw = np.load(args.demo)["obs"].astype(np.float32)
-    if not args.line_obs:
+    if not args.line_obs and not args.geom_obs:
         demo_raw[:, 87:] = 0.0
     mean = demo_raw.mean(axis=0)
     var = np.maximum(demo_raw.var(axis=0), 1e-6)
@@ -364,22 +366,30 @@ def main() -> int:
             raise SystemExit(f"--hidden {args.hidden} does not match BC actor {bc['actor.0.weight'].shape[0]}")
         bc_mean = bc["obs_mean"].numpy().astype(np.float32).copy()
         bc_var = bc["obs_var"].numpy().astype(np.float32).copy()
-        if not args.line_obs:
+        if not args.line_obs and not args.geom_obs:
             bc_mean[87:] = 0.0
             bc_var[87:] = 1.0
         mean, var = bc_mean, np.maximum(bc_var, 1e-6)
-        offset = (args.frame_stack - 1) * OBS_DIM
-        with torch.no_grad():
-            actor.net[0].weight.zero_()
-            actor.net[0].weight[:, offset:offset + OBS_DIM] = bc["actor.0.weight"]
-            actor.net[0].bias.copy_(bc["actor.0.bias"])
-            actor.net[2].weight.copy_(bc["actor.2.weight"])
-            actor.net[2].bias.copy_(bc["actor.2.bias"])
-            actor.net[4].weight.copy_(bc["actor.4.weight"])
-            actor.net[4].bias.copy_(bc["actor.4.bias"])
-            if not args.line_obs:
-                actor.net[0].weight[:, offset + 87:offset + OBS_DIM] = 0.0
-        print(f"initialized Actor from {args.bc_init} (current frame only)", flush=True)
+        bc_dim = bc["actor.0.weight"].shape[1]
+        if bc_dim == stack_dim:
+            actor.load_state_dict({key: value for key, value in bc.items() if key.startswith("actor.")},
+                                  strict=False)
+            print(f"initialized Actor from {args.bc_init} (full {bc_dim}-input stack)", flush=True)
+        elif bc_dim == OBS_DIM:
+            offset = (args.frame_stack - 1) * OBS_DIM
+            with torch.no_grad():
+                actor.net[0].weight.zero_()
+                actor.net[0].weight[:, offset:offset + OBS_DIM] = bc["actor.0.weight"]
+                actor.net[0].bias.copy_(bc["actor.0.bias"])
+                actor.net[2].weight.copy_(bc["actor.2.weight"])
+                actor.net[2].bias.copy_(bc["actor.2.bias"])
+                actor.net[4].weight.copy_(bc["actor.4.weight"])
+                actor.net[4].bias.copy_(bc["actor.4.bias"])
+                if not args.line_obs and not args.geom_obs:
+                    actor.net[0].weight[:, offset + 87:offset + OBS_DIM] = 0.0
+            print(f"initialized Actor from {args.bc_init} (current frame only)", flush=True)
+        else:
+            raise SystemExit(f"BC actor input {bc_dim} is neither {OBS_DIM} nor {stack_dim}")
     bc_ref = copy.deepcopy(actor).eval()
     for parameter in bc_ref.parameters():
         parameter.requires_grad_(False)
@@ -391,7 +401,7 @@ def main() -> int:
 
     demo = Replay(len(demo_raw), stack_dim)
     d_obs, d_act, d_rew, d_next, d_done, d_steps = demo_transitions(
-        args.demo, args.frame_stack, args.line_obs, args.gamma, mean, var, args.n_step)
+        args.demo, args.frame_stack, args.line_obs, args.geom_obs, args.gamma, mean, var, args.n_step)
     demo_obs_t = torch.from_numpy(d_obs).float()
     demo_act_t = torch.from_numpy(d_act).long()
     bc_class = None

@@ -54,6 +54,7 @@ def main() -> int:
     ap.add_argument("--reference", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=ROOT / "results" / "bc-dataset" / "expert.npz")
     ap.add_argument("--limit", type=int, default=0, help="stop after this many ticks (0 = all)")
+    ap.add_argument("--geom-obs", action="store_true", help="collect KART_GEOM_OBS=1 instead of line obs")
     args = ap.parse_args()
 
     data = json.loads(args.fingering.read_text(encoding="utf-8"))
@@ -68,7 +69,8 @@ def main() -> int:
     env = {**os.environ,
            "KART_DUAL_BOOST": "assist",
            "KART_EXPERT_START": "1",
-           "KART_LINE_OBS": "1",
+           "KART_LINE_OBS": "0" if args.geom_obs else "1",
+           "KART_GEOM_OBS": "1" if args.geom_obs else "0",
            "KART_PACE_MODE": "pos",
            "KART_FINISH_BONUS": "500",
            "KART_TIME_PENALTY": "0",
@@ -144,6 +146,7 @@ def main() -> int:
         "ticks": len(observations),
         "obsDim": int(observations[0].shape[0]),
         "actionDim": len(held_pulse.KEYS),
+        "geomObs": bool(args.geom_obs),
         "lineObsFlagMean": float(np.mean([o[87] for o in observations])),
         "finished": bool(dones and dones[-1] and outcomes[-1] == 1),
         "raceMs": float(race_ms[-1]) if race_ms else None,

@@ -34,6 +34,8 @@ const CHECKPOINT_BONUS = 5, FINISH_TIME_WEIGHT = 1.0;
 const FINISH_BONUS = Number((globalThis as any).process?.env?.KART_FINISH_BONUS ?? 500);
 const TIME_PENALTY = Number((globalThis as any).process?.env?.KART_TIME_PENALTY ?? 0);
 const LINE_OBS = (globalThis as any).process?.env?.KART_LINE_OBS !== "0";
+// Geometry observation replaces the 65 reference-line inputs with pre-sampled track geometry.
+const GEOM_OBS = (globalThis as any).process?.env?.KART_GEOM_OBS === "1";
 // Dense pace reference: "pos" compares the reference's speed at the agent's own
 // route progress, so the term depends only on observed state; "time" keeps the
 // original race-clock comparison (progressAt(raceMs), where raceMs is not observed).
@@ -65,8 +67,13 @@ export function decisionsFor(ticks: number, repeat: number): number {
   return Math.ceil(ticks / Math.max(1, repeat));
 }
 
+export interface GeometryPoint { x: number; y: number; z: number; tx: number; tz: number; left: number; right: number; curvature: number; }
+
 export interface TrackInfo {
   finish?: ReturnType<typeof buildFinishContext>;
+  /** One-lap centreline table, sampled every GEOMETRY_STEP metres on the section-length axis. */
+  geometry?: GeometryPoint[];
+  geometryStep?: number;
   gateIn: Gate[]; gateOut: Gate[]; next: number[]; chord: number[]; lapLength: number;
   /** Cumulative chord distance at the start of each main-loop section; branch sections stay NaN. */
   sectionDistance?: number[];
@@ -114,6 +121,73 @@ export function equalizeBranchProgress(exits: number[][], chord: number[], loop:
 }
 
 const dot = (a: Vec, b: Vec) => a.x * b.x + a.y * b.y + a.z * b.z;
+const GEOMETRY_STEP = 10;
+/** Track width beyond this is treated as open space (the width feature is capped). */
+const GEOMETRY_MAX_WIDTH = 30;
+
+/** Resample one section's frame polyline at a local distance. */
+function sectionPoint(section: any, distance: number): { x: number; y: number; z: number } | null {
+  const frames = section?.frames;
+  if (!frames || frames.length < 2) return null;
+  const cum: number[] = [0];
+  for (let i = 1; i < frames.length; i++) {
+    const a = frames[i - 1].position, b = frames[i].position;
+    cum.push(cum[i - 1]! + Math.hypot(b.x - a.x, b.z - a.z));
+  }
+  const total = cum[cum.length - 1]!;
+  const d = total > 0 ? ((distance % total) + total) % total : 0;
+  let lo = 0, hi = cum.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid]! <= d) lo = mid; else hi = mid; }
+  const a = frames[lo].position, b = frames[hi].position;
+  const span = cum[hi]! - cum[lo]!;
+  const f = span > 0 ? Math.min(1, Math.max(0, (d - cum[lo]!) / span)) : 0;
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f };
+}
+
+/** One-lap centreline geometry: position, tangent, left/right width, signed curvature. */
+function buildGeometry(sections: any[], surface: any, loop: number[], sectionDistance: number[], lapDistance: number): GeometryPoint[] {
+  const points: GeometryPoint[] = [];
+  const pointAt = (progress: number) => {
+    const p = ((progress % lapDistance) + lapDistance) % lapDistance;
+    let section = loop[0]!;
+    for (const s of loop) {
+      const base = sectionDistance[s];
+      if (Number.isFinite(base) && base <= p) section = s;
+      else if (Number.isFinite(base) && base > p) break;
+    }
+    const base = sectionDistance[section]!;
+    return sectionPoint(sections[section], p - base);
+  };
+  const count = Math.max(1, Math.floor(lapDistance / GEOMETRY_STEP));
+  for (let i = 0; i < count; i++) {
+    const progress = i * GEOMETRY_STEP;
+    const p = pointAt(progress);
+    if (!p) continue;
+    const before = pointAt(progress - 1), after = pointAt(progress + 1);
+    if (!before || !after) continue;
+    let tx = after.x - before.x, tz = after.z - before.z;
+    const length = Math.hypot(tx, tz) || 1;
+    tx /= length; tz /= length;
+    const leftX = -tz, leftZ = tx;
+    const width = (dx: number, dz: number) => {
+      const f = surface.queryBest({ x: p.x, y: p.y + 1, z: p.z }, { x: dx, y: 0, z: dz }, true);
+      return Number.isFinite(f) && f <= 1 ? Math.min(GEOMETRY_MAX_WIDTH, f * GEOMETRY_MAX_WIDTH) : GEOMETRY_MAX_WIDTH;
+    };
+    const left = width(leftX * GEOMETRY_MAX_WIDTH, leftZ * GEOMETRY_MAX_WIDTH);
+    const right = width(-leftX * GEOMETRY_MAX_WIDTH, -leftZ * GEOMETRY_MAX_WIDTH);
+    const beforeT = pointAt(progress - GEOMETRY_STEP), afterT = pointAt(progress + GEOMETRY_STEP);
+    let curvature = 0;
+    if (beforeT && afterT) {
+      const ax = p.x - beforeT.x, az = p.z - beforeT.z;
+      const bx = afterT.x - p.x, bz = afterT.z - p.z;
+      const al = Math.hypot(ax, az) || 1, bl = Math.hypot(bx, bz) || 1;
+      const cross = (ax / al) * (bz / bl) - (az / al) * (bx / bl);
+      curvature = Math.asin(Math.max(-1, Math.min(1, cross))) / GEOMETRY_STEP;
+    }
+    points.push({ x: p.x, y: p.y, z: p.z, tx, tz, left, right, curvature });
+  }
+  return points;
+}
 
 function floorY(surface: any, x: number, yTop: number, z: number, depth: number): number {
   const f = surface.queryBest({ x, y: yTop, z }, { x: 0, y: -depth, z: 0 }, false);
@@ -194,6 +268,8 @@ export function buildTrackInfo(env: KartEnv, equalBranches = false): TrackInfo {
   }
   const info: TrackInfo = { gateIn, gateOut, next, chord, lapLength, sectionDistance, lapDistance: cumulative, starts,
     finish: buildFinishContext(sections, env.road.firstSection) };
+  info.geometry = buildGeometry(sections, surface, loop, sectionDistance, cumulative);
+  info.geometryStep = GEOMETRY_STEP;
   info.shortcutForks = shortestBranchForks(sections, env.road.firstSection);
   const shortcutSections = new Set<number>();
   for (const fork of info.shortcutForks) {
@@ -871,13 +947,42 @@ export class RlEnv {
     o[84] = usable > 0 && v.runtime.instantGauge >= usable ? 1 : 0;
     o[85] = Math.max(0, Math.min(1, (st.boostGauge - 1) / 0.5));
     o[86] = st.drifting ? Math.max(0, 1 - Math.abs(st.slipAngle) / 0.8) : 0;
-    const lineRef = LINE_OBS ? this.options.ksvReference : undefined;
+    const lineRef = LINE_OBS && !GEOM_OBS ? this.options.ksvReference : undefined;
+    const geom = GEOM_OBS ? this.info.geometry : undefined;
     const routeNow = env.world.getRouteState(v);
     // Same cumulative progress the pace/reward code uses.  route.distance spans
     // laps in an official race; practice is rebuilt from the section table.
     const progressNow = this.routeProgressOf(routeNow);
     let li = 87;
-    if (lineRef) {
+    if (geom && geom.length && this.info.geometryStep) {
+      // 12 lookahead points x 5 dims + 5 local dims = the same 65 slots as the line.
+      const step = this.info.geometryStep, lap = this.info.lapDistance ?? this.info.lapLength;
+      const at = (progress: number) => geom[Math.min(geom.length - 1,
+        Math.floor((((progress % lap) + lap) % lap) / step))]!;
+      const base = ((progressNow % lap) + lap) % lap;
+      const current = at(base);
+      for (const distance of [5, 10, 15, 22, 30, 40, 52, 65, 80, 100, 125, 155]) {
+        const q = at(base + distance), dx = q.x - p.x, dz = q.z - p.z;
+        o[li++] = Math.max(-4, Math.min(4, (dx * fx + dz * fz) / 100));
+        o[li++] = Math.max(-4, Math.min(4, (dx * rx + dz * rz) / 100));
+        o[li++] = Math.max(-2, Math.min(2, (q.y - p.y) / 30));
+        o[li++] = Math.max(0, Math.min(3, q.left / 20));
+        o[li++] = Math.max(0, Math.min(3, q.right / 20));
+      }
+      const lateral = (current.x - p.x) * rx + (current.z - p.z) * rz;
+      o[li++] = Math.max(-3, Math.min(3, lateral / 20));
+      o[li++] = Math.max(0, Math.min(3, (current.left + lateral) / 20));
+      o[li++] = Math.max(0, Math.min(3, (current.right - lateral) / 20));
+      const curve = (span: number) => {
+        let best = 0;
+        for (let q = 0; q <= span; q += step) {
+          const value = at(base + q).curvature;
+          if (Math.abs(value) > Math.abs(best)) best = value;
+        }
+        return Math.max(-4, Math.min(4, best * 10));
+      };
+      o[li++] = curve(30); o[li++] = curve(80);
+    } else if (lineRef) {
       o[li++] = 1;
       for (let k = 0; k < LINE_POINTS; k++) {
         const s = Math.min(lineRef.finishProgress, progressNow + (k + 1) * LINE_STEP_M);

@@ -47,6 +47,7 @@ def main() -> int:
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--val-fraction", type=float, default=0.1)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--frame-stack", type=int, default=1)
     args = ap.parse_args()
 
     torch.manual_seed(args.seed)
@@ -61,8 +62,14 @@ def main() -> int:
     var = obs.var(axis=0)
     var = np.maximum(var, 1e-6)
     normalized = np.clip((obs - mean) / np.sqrt(var), -10, 10).astype(np.float32)
-
     n = len(obs)
+    if args.frame_stack > 1:
+        frames = np.zeros((n, args.frame_stack, 152), dtype=np.float32)
+        for k in range(args.frame_stack):
+            shift = min(args.frame_stack - 1 - k, n - 1)
+            frames[:, k] = (np.concatenate([np.repeat(normalized[:1], shift, axis=0), normalized[:n - shift]], axis=0)
+                            if shift else normalized)
+        normalized = frames.reshape(n, args.frame_stack * 152)
     order = np.random.permutation(n)
     val_n = max(1, int(n * args.val_fraction))
     val_idx, train_idx = order[:val_n], order[val_n:]
@@ -71,7 +78,7 @@ def main() -> int:
     val_x = torch.from_numpy(normalized[val_idx])
     val_y = torch.from_numpy(states[val_idx])
 
-    model = BCPolicy()
+    model = BCPolicy(args.frame_stack * 152)
     optim = torch.optim.Adam(model.parameters(), lr=args.lr)
     loss_fn = nn.CrossEntropyLoss()
     best = float("inf")
@@ -121,6 +128,7 @@ def main() -> int:
             "actor.4.bias": model.actor[4].bias.detach().cpu(),
         },
         "heads": HEADS,
+        "frameStack": args.frame_stack,
         "heldPulse": True,
         "actionKeys": list(held_pulse.KEYS),
         "state": {"steps": int(n), "rounds": args.epochs, "best": None,
