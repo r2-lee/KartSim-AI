@@ -367,13 +367,14 @@ def main() -> int:
                 nxt = torch.from_numpy(np.concatenate(nxt)).to(device)
                 act_b = torch.from_numpy(np.concatenate(act_b)).long().to(device)
                 rew = torch.from_numpy(np.concatenate(rew)).float().to(device)
-                done_b = torch.from_numpy(np.concatenate(done)).float().to(device)
+                # env-server done=2 is a time-limit truncation: bootstrap, not terminal.
+                done_b = (torch.from_numpy(np.concatenate(done)).long() == 1).float().to(device)
 
                 with torch.no_grad():
                     logp2 = F.log_softmax(actor(nxt), dim=-1)
                     q2 = q_target(nxt)
                     v2 = (logp2.exp() * (q2 - args.alpha * logp2)).sum(dim=(1, 2))
-                    target = rew + args.gamma * (1 - done_b) * v2
+                    target = (rew + args.gamma * (1 - done_b) * v2).clamp(-50, 50)
                 q_all = q(obs)
                 q_taken = q_all.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1)
                 q_loss = F.mse_loss(q_taken, target)
