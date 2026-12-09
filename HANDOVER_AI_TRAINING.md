@@ -578,6 +578,18 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
 - 下一步（待定）：KL 提到 1.0–2.0 或加 demo BC CE；降低 actor lr/增加 actor-every；eval 改用 EMA；
   或从 round 80 的 1812 m checkpoint 继续。2c 未启动。
 
+**后续：ppo-geom-3（2026-12-09，按用户决定跑满 6 h）**
+
+- 复核后认为 `ppo-geom-2` 的 100–140 轮低谷（257/262/254 m）与 m1b 的 80–120 轮低谷同型，
+  160 轮已弹回 979 m，不应提前停止；同轮次下 ppo-geom-2 明显领先 m1b（40: 1029 vs 660；
+  80: 1812 vs 263；160: 979 vs 772）。
+- 已从头重启 `ppo-geom-3`：唯一改动 `--bc-kl 1.2`（原 0.5），其余与 ppo-geom-2 完全一致
+  （160 envs、RSI 0.5/1200、freeze 40、lr 3e-5、entropy 0.0005、6 h）。
+- Round 20/40 = **1029 m**（freeze 保持）；日志 `selfdrive/ppo-geom-3.log`，checkpoint 在
+  `webclone/rl/runs/ppo-geom-3/`。
+- 观察节点：round 300（约 1.5 h，预期 2500–3500 m）、round 600（约 3 h，逼近/首次完赛）、
+  round 1000–1200（5–6 h，目标 <100 s 且 median 开始完赛）。
+
 ### A.8 快速命令
 
 ```bash
