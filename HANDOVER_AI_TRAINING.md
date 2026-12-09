@@ -200,11 +200,18 @@ RSI + `0x54`；2b = 赛道几何观测；2c = 201 GPU learner。当前 2a 的代
   目前没有稳定提升，也没有完赛。
 - 旧的三轮 2a 结果（291/−3、227/171、139 m）**受块解析和权重 bug 污染，不能作为算法结论**。
 
+**n-step 与 2a-d（2026-12-09 10:27 起）**
+
+- `train_offpolicy.py` 已实现 n-step（demo 和 online，默认 `--n-step 10`）：online 用每 env 的 pending
+  queue，done 时 flush；demo 用滑动窗 n-step return。
+- 8 envs n-step smoke：warmup 200/400 = 518 m；解冻后 600=287、800=611、1000=231、1200=502、1400=501；
+  q≈0.1–0.6 稳定，但仍不稳。
+- 10:27 启动 `offpolicy-2a-d`：160 envs，n-step 10，BC 权重 20，actor lr 5e-6，warmup 5000，2 h；
+  eval 6000/8000 是 post-warmup 关键点。
+
 **未完成/下一步（按优先级）**
 
-1. **n-step（10–16）还没实现**：62.5 Hz 下 1-step TD 传播太慢；这是下一步最可能提升收敛的改动。
-2. **AWAC/BC 稳定性**：actor lr 1e-5、BC 权重 10 只能守住 ~100 个 actor updates；需要更长 warmup、
-   更强 BC 或冻结 actor 更久；acceptance 是解冻后 eval 不再掉回 <518。
+1. **AWAC/BC 稳定性**：n-step 已实现；仍需验证 2a-d 的 6000/8000 是否守住并提升。
 3. **2b 赛道几何观测**：用 16–20 个 route 点的 dx/dz/dy、路宽、曲率替换 87..151；
    用新观测重采 91.904 专家数据，训 4 帧几何 BC，彻底关闭 `LINE_OBS=1`。
 4. **2c 201 GPU learner**：202 CPU 的 off-policy fps 只有 1–2.5k；只有 update 成为瓶颈时再启用。
