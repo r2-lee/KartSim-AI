@@ -168,3 +168,15 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
   6984 updates 时 critic 仍健康（Q(expert) +2.35 vs Q(random) −14.93，corr 0.971）。
 - 结论：critic 已修好，**问题在 actor 更新**；2b 未通过，先不要进 2c。下一步优先 demo-only actor 更新、
   Q-filtered BC 或 DAgger。
+
+## 2b 续二：CQL/AWAC 修复与 Q-filtered BC（2026-12-09）
+
+- 修复：CQL 只对 demo 半 batch 计算（不再抬高 online 撞墙动作的 Q）；AWAC 严格 `advantage>0`，
+  `scale=std.clamp(min=0.5)`，不再减 batch mean。
+- `bc_race.py --q-checkpoint/--q-lambda`：twin-Q 逐头重排 BC 动作。
+- Q-filtered BC（冻结几何 BC）：Step1 critic λ=0.05 仅 775.3 m，λ=0.2/0.5 为 287/227 m；
+  Step2 critic 最好 745.3 m。健康 critic 的逐状态动作排序不足以改进 BC。
+- 干净 critic（demo-only CQL，actor 冻结 5k）：Q(expert)+1.424 / Q(random)−14.934，排序 100%，corr 0.825。
+- 解冻 actor：fixed2（旧 critic）285/204/204/236/745/236 m；fixed3（干净 critic）285/239/715/257/400 m；
+  两次都在 1k 内从 773.5 掉到 285 左右。
+- 结论：问题在 AWAC actor 更新/单条专家轨迹，不在 Q；切 DAgger/多轨迹恢复数据，2c 未启动。

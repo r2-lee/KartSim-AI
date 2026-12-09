@@ -26,6 +26,10 @@
   Step 1（冻结 actor 5k）通过：Q(expert) **+1.51**、Q(random) **−11.36**、排序正确率 **100%**、Q-MC corr **0.825**。
   Step 2 解冻后 2k 到 **1326 m**（首次超过 BC 773.5），但 3k–7k 又掉到 222–236 m；此时 critic 仍健康
   （Q(expert) +2.35 vs Q(random) −14.93，corr 0.971）。**问题在 actor 更新，不在 critic；2b 仍未通过。** 详见 A.12。
+- **2b 续二（2026-12-09）**：又修了 CQL 全 batch（改为只算 demo）和 AWAC 减均值（改为严格 advantage>0），
+  并加 Q-filtered BC 体检。结果：Q-filtered BC 最好只到 775.3 m（λ=0.05），λ=0.2/0.5 反而掉到 287/227 m；
+  用干净 critic（demo-only CQL，Q(expert)+1.42 / Q(random)−14.93）解冻 actor，仍在 1k 内从 773.5 掉到 285 m。
+  **两条修复 + 干净 critic 都没有解决 actor 退化；按计划切 DAgger/多轨迹恢复数据，2c 仍未启动。** 详见 A.13。
 
 ### A.2 代码与仓库
 
@@ -247,8 +251,9 @@ RSI + `0x54`；2b = 赛道几何观测；2c = 201 GPU learner。当前 2a 的代
 
 1. **2a 未通过验收**：2a-f 末点改善但 full-start 仍 272–750 震荡，rsi_mean 436→494。
 2. **2b 赛道几何观测（已实现，未通过）**：几何观测/4 帧 BC 已完成；pure BC 773.5 m。
-   critic 负向螺旋已修好（A.12 Step 1 通过），但解冻 actor 后 2k 到 1326 m、3k–7k 又掉回 222–236 m；
-   critic 仍健康，**问题在 actor 更新**。先解决 A.12 的 actor 稳定性，再进 2c。
+   critic 负向螺旋已修好（A.12），CQL/AWAC 两处喂坏动作的 bug 也已修（A.13），但解冻 actor 仍在 1k 内
+   从 773.5 掉到 285 m；Q-filtered BC 也推不过 773.5。**问题在 AWAC actor 更新/单轨迹数据。**
+   切 DAgger/多轨迹恢复数据；2c 仍未启动。
 3. **2c 201 GPU learner**：202 CPU 的 off-policy fps 只有 1–2.5k；只有 update 成为瓶颈时再启用。
 4. **单帧/MLP 时序问题**：即使帧堆叠，MLP 仍无时序记忆；需要 GRU 或更多专家轨迹。
 
@@ -370,6 +375,49 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
 2. 若仍掉，改用 **Q-filtered BC**（不更新 actor，eval 时用 Q 在 BC 的 top-k 动作里重排），
    或加 DAgger 恢复数据；这两条都比继续调 KL/lr 更有信息量。
 3. critic/actor 都稳定后再进 2c（201 GPU learner）。
+
+### A.13 2b 续二：CQL/AWAC 修复、Q-filtered BC 与干净 critic（2026-12-09）
+
+**代码修复**
+
+1. **CQL 只在 demo 半 batch 计算**：原来 CQL 作用于整批，包括 online；在 online 状态上它会抬高
+   “已执行的撞墙动作”相对其他动作的 Q，制造虚假正优势。现在 `q1_all[:n_demo]` / `q2_all[:n_demo]`，
+   online 只受 TD 监督。
+2. **AWAC 严格按原始 advantage 过滤**：原来 `(adv - adv.mean()) / adv.std()` 在均值为负时，会把
+   `adv=-1.5` 的坏动作洗成正权重；现在 `advantage > 0`、`scale=std.clamp(min=0.5)`、`exp(adv/scale*beta)`。
+3. `bc_race.py` 新增 `--q-checkpoint / --q-lambda`：用 twin-Q 对 BC log-prob 逐头重排动作。
+
+**Q-filtered BC（冻结 4 帧几何 BC，零训练）**
+
+| critic | λ=0 | 0.02 | 0.05 | 0.2 | 0.5 |
+|---|---:|---:|---:|---:|---:|
+| Step 1（旧全 batch CQL） | 773.5 | — | **775.3** | 287.2 | 227.0 |
+| Step 2（6.9k） | — | 742.6 | 745.3 | 703.4 | 400.1 |
+
+结论：critic 在专家状态上排序正确（100%、corr 0.97），但其**逐状态动作偏好**不足以改进 BC；
+λ 增大反而放大 Q 误差，不能靠重排动作过关。
+
+**干净 critic（demo-only CQL，actor 冻结 5k）**
+
+- Q(expert) **+1.424** / median +0.363，Q(random) **−14.934**，排序正确率 **100%**，Q-MC corr **0.825**。
+- 说明 demo-only CQL 没有破坏专家状态排序，可以用于后续 actor 训练。
+
+**解冻 actor 的两次重跑**
+
+| run | critic 来源 | eval（1k→） | rsi_mean |
+|---|---|---|---|
+| `offpolicy-2b-fixed2` | 旧全 batch CQL critic | 285 / 204 / 204 / 236 / 745 / 236 m | 369 / 348 / 326 / 324 / 367 / 326 |
+| `offpolicy-2b-fixed3` | 干净 critic2 | 285 / 239 / 715 / 257 / 400 m | 355 / 344 / 376 / 392 / 371 |
+
+- 两次都在 1k 内从 BC 773.5 掉到 285 m 左右；CQL/AWAC 修复没有解决 actor 退化。
+- fixed2 用的是旧全 batch CQL 的 critic，online 动作 Q 已被污染；fixed3 用干净 critic 仍然退化，
+  因此**不是旧 Q 残留的问题**。
+
+**结论**
+
+- critic 健康（排序 100%、corr 0.97–0.825），Q-filtered BC 推不过 773.5；干净 critic + 两处修复后
+  AWAC actor 仍在 1k 内退化。**问题在 actor 更新目标/单条专家轨迹数据，不在 Q。**
+- 按计划切 **DAgger / 多轨迹恢复数据**，不再调 KL/lr；2c（201 GPU）仍未启动。
 
 ### A.8 快速命令
 

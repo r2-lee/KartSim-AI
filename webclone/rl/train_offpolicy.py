@@ -515,11 +515,13 @@ def main() -> int:
                 q1_taken = q1_all.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1)
                 q2_taken = q2_all.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1)
                 q_loss = F.mse_loss(q1_taken, target) + F.mse_loss(q2_taken, target)
-                if args.cql_weight:
-                    # Conservative penalty: push down unexecuted actions so the
-                    # critic cannot rank random actions above the data action.
-                    cql1 = (torch.logsumexp(q1_all, dim=-1).sum(1) - q1_taken).mean()
-                    cql2 = (torch.logsumexp(q2_all, dim=-1).sum(1) - q2_taken).mean()
+                if args.cql_weight and n_demo > 0:
+                    # CQL only on the demonstration half.  Applying it to online
+                    # samples raises Q(s, a_executed) relative to the untried
+                    # actions at crash states, which manufactures fake positive
+                    # advantages for the very actions AWAC should reject.
+                    cql1 = (torch.logsumexp(q1_all[:n_demo], dim=-1).sum(1) - q1_taken[:n_demo]).mean()
+                    cql2 = (torch.logsumexp(q2_all[:n_demo], dim=-1).sum(1) - q2_taken[:n_demo]).mean()
                     q_loss = q_loss + args.cql_weight * (cql1 + cql2)
                 opt_q.zero_grad(); q_loss.backward()
                 nn.utils.clip_grad_norm_(list(q1.parameters()) + list(q2.parameters()), 10); opt_q.step()
@@ -539,10 +541,13 @@ def main() -> int:
                             q1_val.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1),
                             q2_val.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1))
                         advantage = q_data - v
-                        adv_norm = (advantage - advantage.mean()) / (advantage.std() + 1e-6)
-                        weight = torch.where(adv_norm > 0,
-                                             torch.exp(adv_norm * args.beta).clamp(max=20.0),
-                                             torch.zeros_like(adv_norm))
+                        # Filter on the raw advantage.  Subtracting the batch
+                        # mean used to turn negative advantages (mostly bad
+                        # online actions) into positive AWAC weights.
+                        scale = advantage.std().clamp(min=0.5)
+                        weight = torch.where(advantage > 0,
+                                             torch.exp((advantage / scale) * args.beta).clamp(max=20.0),
+                                             torch.zeros_like(advantage))
                         bc_logp = F.log_softmax(bc_ref(obs), dim=-1)
                     logits = actor(obs)
                     logp = F.log_softmax(logits, dim=-1)

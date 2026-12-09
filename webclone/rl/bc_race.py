@@ -30,6 +30,9 @@ def main() -> int:
     ap.add_argument("--max-steps", type=int, default=7000)
     ap.add_argument("--name", default="bc")
     ap.add_argument("--geom-obs", action="store_true")
+    ap.add_argument("--q-checkpoint", type=Path, default=None,
+                    help="off-policy checkpoint whose twin Q re-ranks the BC actions")
+    ap.add_argument("--q-lambda", type=float, default=0.0)
     args = ap.parse_args()
 
     checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
@@ -42,6 +45,21 @@ def main() -> int:
     policy.eval()
     mean = checkpoint["policy"]["obs_mean"].numpy()
     var = np.maximum(checkpoint["policy"]["obs_var"].numpy(), 1e-6)
+    qnets = None
+    if args.q_checkpoint is not None:
+        from train_offpolicy import QNet
+        qckpt = torch.load(args.q_checkpoint, map_location="cpu", weights_only=False)
+        qargs = qckpt["args"]
+        if int(qargs["frame_stack"]) != frame_stack:
+            raise SystemExit("Q checkpoint frame stack does not match the BC checkpoint")
+        if bool(qargs.get("geom_obs")) != bool(args.geom_obs):
+            raise SystemExit("Q checkpoint observation mode does not match --geom-obs")
+        q1 = QNet(frame_stack * 152, int(qargs["hidden"]))
+        q2 = QNet(frame_stack * 152, int(qargs["hidden"]))
+        q1.load_state_dict(qckpt["q1"]); q1.eval()
+        q2.load_state_dict(qckpt["q2"]); q2.eval()
+        qnets = (q1, q2)
+        print(f"Q re-rank: {args.q_checkpoint} lambda={args.q_lambda}", flush=True)
 
     node = shutil.which("node")
     if not node:
@@ -78,8 +96,14 @@ def main() -> int:
             frames[:, -1] = normalized
             stack = frames.reshape(1, -1)
             with torch.no_grad():
-                logits = policy(torch.from_numpy(stack).float())
-                states = logits[0].argmax(dim=1).tolist()
+                x = torch.from_numpy(stack).float()
+                logits = policy(x)
+                if qnets is not None:
+                    q = torch.min(qnets[0](x), qnets[1](x))
+                    scores = torch.log_softmax(logits, dim=-1) + args.q_lambda * q
+                    states = scores[0].argmax(dim=1).tolist()
+                else:
+                    states = logits[0].argmax(dim=1).tolist()
             action = held_pulse.encode(states)
             process.stdin.write(b"\x54" + struct.pack("<H", action))
             process.stdin.flush()
