@@ -223,9 +223,17 @@ RSI + `0x54`；2b = 赛道几何观测；2c = 201 GPU learner。当前 2a 的代
   下仍会震荡；下一步应提高 full-start 比例（如 50–70%）、冻结 actor 更久/降低 actor lr，或先把
   actor 限制在 demo 动作，再逐步放开。
 
+**2a-f（2026-12-09，EMA + 降频 Actor + 多点 RSI eval）**
+
+- 修复：RSI 0.4（60% full-start）、`--actor-every 3`、actor lr 1e-5、KL 2.0、EMA actor tau 0.01；
+  eval 改用 EMA，并加 5 个固定 RSI 起点（600/1800/3000/4200/5400，各 600 步）输出 `rsi_mean`。
+- 8 envs、3000 updates 短 A/B：full-start 474/272/623/273/**750**，`rsi_mean` 436/364/458/458/**494**。
+  末点 full 750、rsi_mean 494 是新高，但中途仍掉到 272；**还不够“稳定”**。
+- 正在跑 10k updates 的 2a-f-long 确认 EMA 是否持续上升；未通过前不进 2b。
+
 **未完成/下一步（按优先级）**
 
-1. **2a 未通过验收**：2a-e 的 eval 仍在 189–754 m 震荡，没有稳定提升。
+1. **2a 未通过验收**：2a-f 末点改善但 full-start 仍 272–750 震荡，rsi_mean 436→494。
 3. **2b 赛道几何观测**：用 16–20 个 route 点的 dx/dz/dy、路宽、曲率替换 87..151；
    用新观测重采 91.904 专家数据，训 4 帧几何 BC，彻底关闭 `LINE_OBS=1`。
 4. **2c 201 GPU learner**：202 CPU 的 off-policy fps 只有 1–2.5k；只有 update 成为瓶颈时再启用。

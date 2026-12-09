@@ -134,3 +134,9 @@ Q 不再爆炸，BC 能在 warmup 和短时间解冻后守住 518 m，但还没�
   冻结 `bc_ref` 做全 batch KL；AWAC 只保留 `adv_norm>0`；采样温度 0.3/0.7。
 - 8 envs、3000 updates：eval 189/737/271/754/274/585/286/473/521/197 m；q 0.18–1.36。
 - 没有稳定 518/上升趋势，2a 门未过，2b 未启动。
+
+## 2a-f（EMA + 降频 Actor + 多点 RSI eval）
+
+- RSI 0.4、actor-every 3、actor lr 1e-5、KL 2.0、EMA tau 0.01；eval 用 EMA + 5 个固定 RSI 起点。
+- 8 envs 3000 updates：full 474/272/623/273/750；rsi_mean 436/364/458/458/494。
+- 末点改善但 full 仍震荡；跑 10k updates 确认后再决定 2a 放行。
