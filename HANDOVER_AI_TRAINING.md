@@ -206,12 +206,16 @@ RSI + `0x54`；2b = 赛道几何观测；2c = 201 GPU learner。当前 2a 的代
   queue，done 时 flush；demo 用滑动窗 n-step return。
 - 8 envs n-step smoke：warmup 200/400 = 518 m；解冻后 600=287、800=611、1000=231、1200=502、1400=501；
   q≈0.1–0.6 稳定，但仍不稳。
-- 10:27 启动 `offpolicy-2a-d`：160 envs，n-step 10，BC 权重 20，actor lr 5e-6，warmup 5000，2 h；
-  eval 6000/8000 是 post-warmup 关键点。
+- 10:27 启动 `offpolicy-2a-d`：160 envs，n-step 10，BC 权重 20，actor lr 5e-6，warmup 5000，2 h。
+- **2a-d 最终（11:33 停止，1.1 h / 11.4k updates）**：eval **2016/4000 = 518 m**（warmup），
+  **6016 = 499 m、8000 = 505 m、10016 = 374 m**；q_loss 6–30、pi≈3。
+  n-step/BC 让平台从 139 m 抬到 ~500 m，但 actor 仍缓慢掉，**2a 硬验收（≥518 且 1500 m+）未通过**。
 
 **未完成/下一步（按优先级）**
 
-1. **AWAC/BC 稳定性**：n-step 已实现；仍需验证 2a-d 的 6000/8000 是否守住并提升。
+1. **2a 未通过验收**：2a-d 在 8k updates 仍有 505 m、10k 掉到 374 m；n-step/AWAC/BC 20 还不够。
+   下一步需要在 actor 侧加 **BC-KL**（冻结 BC actor，对 demo/online 状态做 KL 锚定）或只允许
+   高优势/ demo 动作更新，而不是继续调 SAC 超参。
 3. **2b 赛道几何观测**：用 16–20 个 route 点的 dx/dz/dy、路宽、曲率替换 87..151；
    用新观测重采 91.904 专家数据，训 4 帧几何 BC，彻底关闭 `LINE_OBS=1`。
 4. **2c 201 GPU learner**：202 CPU 的 off-policy fps 只有 1–2.5k；只有 update 成为瓶颈时再启用。
