@@ -12,6 +12,7 @@ Q(s,a) = sum_h Q_h(s,a_h).
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import shutil
@@ -134,10 +135,11 @@ class Replay:
         self.actions = np.zeros((capacity, H), dtype=np.uint8)
         self.rewards = np.zeros(capacity, dtype=np.float32)
         self.done = np.zeros(capacity, dtype=np.uint8)
+        self.steps = np.zeros(capacity, dtype=np.uint8)
         self.size = 0
         self.index = 0
 
-    def add(self, obs, actions, rewards, next_obs, done):
+    def add(self, obs, actions, rewards, next_obs, done, steps):
         n = len(rewards)
         for i in range(n):
             j = self.index
@@ -146,23 +148,25 @@ class Replay:
             self.actions[j] = actions[i]
             self.rewards[j] = rewards[i]
             self.done[j] = done[i]
+            self.steps[j] = steps[i]
             self.index = (self.index + 1) % self.capacity
             self.size = min(self.size + 1, self.capacity)
 
-    def add_one(self, obs, action, reward, next_obs, done):
+    def add_one(self, obs, action, reward, next_obs, done, steps):
         j = self.index
         self.obs[j] = obs
         self.next[j] = next_obs
         self.actions[j] = action
         self.rewards[j] = reward
         self.done[j] = done
+        self.steps[j] = steps
         self.index = (self.index + 1) % self.capacity
         self.size = min(self.size + 1, self.capacity)
 
     def sample(self, batch: int, generator: np.random.Generator):
         index = generator.integers(0, self.size, size=batch)
         return (self.obs[index], self.actions[index], self.rewards[index],
-                self.next[index], self.done[index])
+                self.next[index], self.done[index], self.steps[index])
 
 
 class Actor(nn.Module):
@@ -193,7 +197,7 @@ def demo_transitions(path: Path, frame_stack: int, line_obs: bool, gamma: float,
     done = data["done"].astype(np.uint8)
     # Same native env reward as the online buffer; only the finish bonus is added,
     # so demo and online targets share one scale.
-    rewards = data["reward"].astype(np.float32).copy()
+    rewards = data["reward"].astype(np.float32).copy() / 10.0
     rewards[done == 1] += 50.0
     if not line_obs:
         obs[:, 87:] = 0.0
@@ -207,10 +211,11 @@ def demo_transitions(path: Path, frame_stack: int, line_obs: bool, gamma: float,
     stacks = frames.reshape(n, frame_stack * OBS_DIM)
     next_stacks = np.concatenate([stacks[1:], stacks[-1:]], axis=0)
     if n_step <= 1:
-        return stacks, states, rewards, next_stacks, done
+        return stacks, states, rewards, next_stacks, done, np.ones(n, dtype=np.uint8)
     ns_rewards = np.zeros(n, dtype=np.float32)
     ns_next = np.zeros_like(next_stacks)
     ns_done = np.zeros(n, dtype=np.uint8)
+    ns_steps = np.zeros(n, dtype=np.uint8)
     for t in range(n):
         horizon = min(n_step, n - t)
         end = t + horizon - 1
@@ -220,12 +225,16 @@ def demo_transitions(path: Path, frame_stack: int, line_obs: bool, gamma: float,
         ns_rewards[t] = sum((gamma ** k) * float(rewards[t + k]) for k in range(end - t + 1))
         ns_next[t] = stacks[end] if done[end] else stacks[min(end + 1, n - 1)]
         ns_done[t] = done[end]
-    return stacks, states, ns_rewards, ns_next, ns_done
+        ns_steps[t] = end - t + 1
+    return stacks, states, ns_rewards, ns_next, ns_done, ns_steps
 
 
-def act(actor: Actor, obs: torch.Tensor, generator: torch.Generator, deterministic: bool):
+def act(actor: Actor, obs: torch.Tensor, generator: torch.Generator, deterministic: bool,
+        temperature=1.0):
     with torch.no_grad():
         logits = actor(obs)
+        if not deterministic and temperature is not None:
+            logits = logits / temperature
         if deterministic:
             return logits.argmax(-1).cpu().numpy()
         probs = logits.softmax(-1)
@@ -273,6 +282,9 @@ def main() -> int:
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--gamma", type=float, default=0.997)
     ap.add_argument("--n-step", type=int, default=10)
+    ap.add_argument("--kl-weight", type=float, default=1.0)
+    ap.add_argument("--temp-low", type=float, default=0.3)
+    ap.add_argument("--temp-high", type=float, default=0.7)
     ap.add_argument("--alpha", type=float, default=0.01)
     ap.add_argument("--actor-lr", type=float, default=5e-5)
     ap.add_argument("--q-lr", type=float, default=3e-4)
@@ -347,16 +359,19 @@ def main() -> int:
             if not args.line_obs:
                 actor.net[0].weight[:, offset + 87:offset + OBS_DIM] = 0.0
         print(f"initialized Actor from {args.bc_init} (current frame only)", flush=True)
+    bc_ref = copy.deepcopy(actor).eval()
+    for parameter in bc_ref.parameters():
+        parameter.requires_grad_(False)
     def norm(obs):
         return np.clip((obs - mean) / np.sqrt(var), -10, 10).astype(np.float32)
 
     demo = Replay(len(demo_raw), stack_dim)
-    d_obs, d_act, d_rew, d_next, d_done = demo_transitions(
+    d_obs, d_act, d_rew, d_next, d_done, d_steps = demo_transitions(
         args.demo, args.frame_stack, args.line_obs, args.gamma, mean, var, args.n_step)
     demo_obs_t = torch.from_numpy(d_obs).float()
     demo_act_t = torch.from_numpy(d_act).long()
     bc_class = None
-    demo.add(d_obs, d_act, d_rew, d_next, d_done)
+    demo.add(d_obs, d_act, d_rew, d_next, d_done, d_steps)
     online = Replay(args.buffer, stack_dim)
     print(f"demo transitions {demo.size}; frame stack {args.frame_stack}; device {device}", flush=True)
 
@@ -367,6 +382,8 @@ def main() -> int:
     for env, frame in zip(envs, frames):
         frame.reset(norm(env.reset()))
     pending = [deque(maxlen=args.n_step) for _ in range(len(envs) * args.envs)]
+    temperatures = torch.from_numpy(np.where(np.arange(len(envs) * args.envs) % 2 == 0,
+                                            args.temp_low, args.temp_high).astype(np.float32)).view(-1, 1, 1).to(device)
 
     args.out.mkdir(parents=True, exist_ok=True)
     log_path = args.out / "progress.csv"
@@ -386,14 +403,14 @@ def main() -> int:
         iter_start = time.time()
         for _ in range(args.steps_per_iter):
             stacks = np.concatenate([frame.frames.reshape(args.envs, -1) for frame in frames], axis=0)
-            states = act(actor, torch.from_numpy(stacks).to(device), generator, False)
+            states = act(actor, torch.from_numpy(stacks).to(device), generator, False, temperatures)
             actions = encode_states(states)
             offset = 0
             for env, frame in zip(envs, frames):
                 next_obs, final_obs, reward, done, outcome, progress, race_ms = env.step(actions[offset:offset + args.envs])
                 next_obs = norm(next_obs)
                 final_obs = norm(final_obs)
-                reward = reward.astype(np.float64).copy()
+                reward = reward.astype(np.float64).copy() / 10.0
                 reward[(done == 1) & (outcome == 1)] += 50.0
                 next_stack = frame.advance(next_obs, final_obs, done)
                 for i in range(args.envs):
@@ -405,12 +422,12 @@ def main() -> int:
                         last = queue[-1]
                         for j in range(len(queue)):
                             ret = sum((args.gamma ** k) * queue[j + k][2] for k in range(len(queue) - j))
-                            online.add_one(queue[j][0], queue[j][1], ret, last[3], last[4])
+                            online.add_one(queue[j][0], queue[j][1], ret, last[3], last[4], len(queue) - j)
                         queue.clear()
                     elif len(queue) >= args.n_step:
                         first = queue[0]
                         ret = sum((args.gamma ** k) * queue[k][2] for k in range(args.n_step))
-                        online.add_one(first[0], first[1], ret, next_stack[i], 0)
+                        online.add_one(first[0], first[1], ret, next_stack[i], 0, args.n_step)
                         queue.popleft()
                 episode_reward[offset:offset + args.envs] += reward
                 offset += args.envs
@@ -419,17 +436,18 @@ def main() -> int:
             for _ in range(args.updates_per_iter):
                 n_demo = int(args.batch * args.demo_ratio) if demo.size else 0
                 n_online = args.batch - n_demo
-                obs, act_b, rew, nxt, done = [], [], [], [], []
+                obs, act_b, rew, nxt, done, steps = [], [], [], [], [], []
                 if n_demo:
                     d = demo.sample(n_demo, rng)
-                    obs.append(d[0]); act_b.append(d[1]); rew.append(d[2]); nxt.append(d[3]); done.append(d[4])
+                    obs.append(d[0]); act_b.append(d[1]); rew.append(d[2]); nxt.append(d[3]); done.append(d[4]); steps.append(d[5])
                 if n_online:
                     o = online.sample(n_online, rng)
-                    obs.append(o[0]); act_b.append(o[1]); rew.append(o[2]); nxt.append(o[3]); done.append(o[4])
+                    obs.append(o[0]); act_b.append(o[1]); rew.append(o[2]); nxt.append(o[3]); done.append(o[4]); steps.append(o[5])
                 obs = torch.from_numpy(np.concatenate(obs)).to(device)
                 nxt = torch.from_numpy(np.concatenate(nxt)).to(device)
                 act_b = torch.from_numpy(np.concatenate(act_b)).long().to(device)
                 rew = torch.from_numpy(np.concatenate(rew)).float().to(device)
+                steps_b = torch.from_numpy(np.concatenate(steps)).float().to(device)
                 # env-server done=2 is a time-limit truncation: bootstrap, not terminal.
                 done_b = (torch.from_numpy(np.concatenate(done)).long() == 1).float().to(device)
 
@@ -437,7 +455,7 @@ def main() -> int:
                     logp2 = F.log_softmax(actor(nxt), dim=-1)
                     q_next = torch.min(q1_target(nxt), q2_target(nxt))
                     v2 = (logp2.exp() * (q_next - args.alpha * logp2)).sum(dim=(1, 2))
-                    target = (rew + args.gamma * (1 - done_b) * v2).clamp(-100, 100)
+                    target = (rew + (args.gamma ** steps_b) * (1 - done_b) * v2).clamp(-200, 200)
                 q1_all, q2_all = q1(obs), q2(obs)
                 q1_taken = q1_all.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1)
                 q2_taken = q2_all.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1)
@@ -455,12 +473,17 @@ def main() -> int:
                         v = (probs * q_min).sum(dim=(1, 2))
                         q_data = q_min.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1)
                         advantage = q_data - v
-                        weight = torch.exp(((advantage - advantage.mean()) /
-                                            (advantage.std() + 1e-6)) * args.beta).clamp(max=20.0)
+                        adv_norm = (advantage - advantage.mean()) / (advantage.std() + 1e-6)
+                        weight = torch.where(adv_norm > 0,
+                                             torch.exp(adv_norm * args.beta).clamp(max=20.0),
+                                             torch.zeros_like(adv_norm))
+                        bc_logp = F.log_softmax(bc_ref(obs), dim=-1)
                     logits = actor(obs)
+                    logp = F.log_softmax(logits, dim=-1)
                     ce = sum(F.cross_entropy(logits[:, h, :], act_b[:, h], reduction="none")
                              for h in range(H)) / H
-                    pi_loss = (weight * ce).mean()
+                    kl = (bc_logp.exp() * (bc_logp - logp)).sum(dim=(1, 2)).mean()
+                    pi_loss = (weight * ce).mean() + args.kl_weight * kl
                     if args.bc_weight:
                         bi = torch.randint(0, len(demo_obs_t), (min(128, len(demo_obs_t)),))
                         bc_logits = actor(demo_obs_t[bi].to(device))
