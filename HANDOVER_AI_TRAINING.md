@@ -19,9 +19,13 @@
   修掉了 `done=2` 截断被当成 terminal 的 Q bug，但 SAC actor 仍会把 BC 初始化冲掉（2a-c eval 6016 = 139 m）。
   已按用户要求停止，见 A.10。
 - **里程碑 2b（几何观测）已实现但未通过**：`KART_GEOM_OBS=1` + 4 帧几何 BC 完成，专家回放仍精确 91.904 s；
-  几何 BC 闭环 **773.5 m**（修复 `bc_race` 初始帧 bug 后）。但 2b off-policy 20k updates 的 EMA full-start
-  最高 728 m、末点 241 m，`rsi_mean` 310–400，始终没超过 BC 基准；诊断发现 critic 把随机动作排得比专家动作高
-  （Q(random) −17 vs Q(expert) −22），AWAC 把 actor 推离 BC。详见 A.11。
+  几何 BC 闭环 **773.5 m**（修复 `bc_race` 初始帧 bug 后）。2b off-policy 20k updates 的 EMA full-start
+  最高 728 m、末点 241 m，始终没超过 BC 基准；critic 把随机动作排得比专家动作高。详见 A.11。
+- **2b 续（2026-12-09）**：定位并修复 critic 的**逐头 min→求和负向螺旋**（各头偏置相反时，逐头 min 再求和会把
+  target 拉到 −20~−30）。改为先求和再取 min、QNet 加 dueling V(s)+零均值 advantage、CQL 0.05。
+  Step 1（冻结 actor 5k）通过：Q(expert) **+1.51**、Q(random) **−11.36**、排序正确率 **100%**、Q-MC corr **0.825**。
+  Step 2 解冻后 2k 到 **1326 m**（首次超过 BC 773.5），但 3k–7k 又掉到 222–236 m；此时 critic 仍健康
+  （Q(expert) +2.35 vs Q(random) −14.93，corr 0.971）。**问题在 actor 更新，不在 critic；2b 仍未通过。** 详见 A.12。
 
 ### A.2 代码与仓库
 
@@ -242,8 +246,9 @@ RSI + `0x54`；2b = 赛道几何观测；2c = 201 GPU learner。当前 2a 的代
 **未完成/下一步（按优先级）**
 
 1. **2a 未通过验收**：2a-f 末点改善但 full-start 仍 272–750 震荡，rsi_mean 436→494。
-2. **2b 赛道几何观测（已实现，未通过）**：几何观测/4 帧 BC 已完成；pure BC 773.5 m，但 off-policy
-   EMA 最高 728 m、20k 末点 241 m，未超过 BC 基准；critic 排序反了。**先解决 A.11 的 critic 问题，再进 2c。**
+2. **2b 赛道几何观测（已实现，未通过）**：几何观测/4 帧 BC 已完成；pure BC 773.5 m。
+   critic 负向螺旋已修好（A.12 Step 1 通过），但解冻 actor 后 2k 到 1326 m、3k–7k 又掉回 222–236 m；
+   critic 仍健康，**问题在 actor 更新**。先解决 A.12 的 actor 稳定性，再进 2c。
 3. **2c 201 GPU learner**：202 CPU 的 off-policy fps 只有 1–2.5k；只有 update 成为瓶颈时再启用。
 4. **单帧/MLP 时序问题**：即使帧堆叠，MLP 仍无时序记忆；需要 GRU 或更多专家轨迹。
 
@@ -309,6 +314,62 @@ RSI + `0x54`；2b = 赛道几何观测；2c = 201 GPU learner。当前 2a 的代
    Monte-Carlo 回报同号；再解冻 actor。
 2. 若单条专家轨迹仍不够，改用 DAgger 恢复数据或多条专家轨迹，再谈 off-policy。
 3. 2c（201 GPU learner）必须等 critic 排序正确后再上，否则只会放大同一问题。
+
+### A.12 2b 续：critic 负向螺旋修复与 Step 1/2（2026-12-09）
+
+**根因（用户诊断，已复现）**
+
+- `train_offpolicy.py` 的 target 原来写的是
+  `torch.min(q1_target(nxt), q2_target(nxt))` 再 `sum(dim=(1,2))`，即**先逐头 min，再求和**。
+- Q loss 只约束 7 个头的**和**，不约束单头偏置；q1/q2 可以在单头上漂出相反常数而 sum 不变。
+  此时 `sum_h min(q1_h, q2_h) << min(sum_h q1_h, sum_h q2_h)`，每次 Bellman 自举都往 target 注入
+  一大块负偏置，把 Q 拖到 −20~−30。
+- 这解释了为什么 `Q(expert)=-22.4`、`Q(random)=-17.0`：只有数据里执行过的专家/BC 动作被负向 TD 螺旋
+  往下拽；随机动作没有被 `q_loss` 监督，停在 0 附近。
+
+**代码修复**
+
+1. target 改为先分别算两个 critic 的标量软价值，再取 min：
+   `v2_1=(p2*q1_target(nxt)).sum(...)`、`v2_2=(p2*q2_target(nxt)).sum(...)`、
+   `v2=min(v2_1,v2_2)+alpha*ent2`。
+2. AWAC 的 `v` 和 `q_data` 同样改为**先按 7 头求和，再对标量取 min**。
+3. `QNet` 改为 dueling：`V(s)/H + A_h(s,a) - A_h.mean(-1)`，从结构上锁死各头常数漂移。
+4. 加 CQL 保守项：每头 `logsumexp(q) - q_taken`，`--cql-weight` 默认 0.05。
+5. `--eval-every 0` 可关闭 eval（Step 1 不需要评估）。
+
+**Step 1：冻结 actor，只训 critic（5k updates，0.04 h）**
+
+配置：8 envs、4 帧几何 obs、BC init、`--actor-warmup-updates 5000`、CQL 0.05、`--eval-every 0`。
+在专家 5744 个状态上（BC argmax 与专家一致率 95.2%）：
+
+| 动作 | Q mean | Q median |
+|---|---:|---:|
+| 专家动作 | **+1.513** | +0.489 |
+| BC argmax | +1.559 | +0.528 |
+| 随机动作 | **−11.361** | −11.344 |
+
+- `frac Q(expert) > Q(random) = 1.000`；Q-MC 相关系数 **0.825**。
+- 抽样：起点 Q −1.63 / MC +1.82；1800 Q +1.42 / MC +2.19；5400 Q +0.45 / MC +19.21；
+  5700 Q +43.41 / MC +44.20。中后段正号且量级贴近 MC；起点仍偏负，但排序和相关性已通过。
+- **Step 1 通过**：critic 不再把随机动作排在专家动作之上。
+
+**Step 2：解冻 actor（从 Step 1 checkpoint resume，20k 上限，7k 时停止）**
+
+eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 / 390 / 363 / 335 / 319 / 358。
+2k 时 **1326 m** 是首次超过几何 BC 的 773.5 m，但随后又掉到 222–236 m。
+
+- 在 Step 2 的 6984 updates checkpoint 上重跑 critic 体检：
+  Q(expert) **+2.353** / median +0.275，Q(random) **−14.927**，排序正确率 **100%**，Q-MC corr **0.971**。
+- **critic 仍然健康，掉下去的是 actor**。因此问题不在 Q 的负向螺旋，而在 actor 更新目标/数据：
+  AWAC 的正优势权重仍会吸收 online 的坏动作，KL/BC 锚定不足以阻止确定性 eval 崩掉。
+- **2b 仍未通过**；不要进 2c。
+
+**下一步（按优先级，不要无休止调参）**
+
+1. actor 只在 **demo 数据**上更新（或 online 权重降到 0.1），先验证能否稳定守住 773.5 m 并缓慢爬升。
+2. 若仍掉，改用 **Q-filtered BC**（不更新 actor，eval 时用 Q 在 BC 的 top-k 动作里重排），
+   或加 DAgger 恢复数据；这两条都比继续调 KL/lr 更有信息量。
+3. critic/actor 都稳定后再进 2c（201 GPU learner）。
 
 ### A.8 快速命令
 

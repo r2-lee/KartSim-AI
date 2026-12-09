@@ -183,10 +183,18 @@ class QNet(nn.Module):
     def __init__(self, input_dim: int, hidden: int = 512):
         super().__init__()
         self.net = nn.Sequential(nn.Linear(input_dim, hidden), nn.Tanh(),
-                                 nn.Linear(hidden, hidden), nn.Tanh(), nn.Linear(hidden, N_LOGITS))
+                                 nn.Linear(hidden, hidden), nn.Tanh())
+        self.value = nn.Linear(hidden, 1)
+        self.adv = nn.Linear(hidden, N_LOGITS)
 
     def forward(self, x):
-        return self.net(x).view(-1, H, S)
+        h = self.net(x)
+        v = self.value(h).view(-1, 1, 1)
+        a = self.adv(h).view(-1, H, S)
+        # Dueling decomposition with zero-mean advantages.  Without this the
+        # seven per-head Q values can drift by opposite constants (only their
+        # sum is supervised), which makes per-head min targets meaningless.
+        return v / H + a - a.mean(-1, keepdim=True)
 
 
 def demo_transitions(path: Path, frame_stack: int, line_obs: bool, geom_obs: bool, gamma: float,
@@ -309,6 +317,7 @@ def main() -> int:
     ap.add_argument("--actor-lr", type=float, default=5e-5)
     ap.add_argument("--q-lr", type=float, default=3e-4)
     ap.add_argument("--beta", type=float, default=1.0)
+    ap.add_argument("--cql-weight", type=float, default=0.05)
     ap.add_argument("--tau", type=float, default=0.005)
     ap.add_argument("--demo-ratio", type=float, default=0.5)
     ap.add_argument("--actor-warmup-updates", type=int, default=1000)
@@ -493,13 +502,25 @@ def main() -> int:
 
                 with torch.no_grad():
                     logp2 = F.log_softmax(actor(nxt), dim=-1)
-                    q_next = torch.min(q1_target(nxt), q2_target(nxt))
-                    v2 = (logp2.exp() * (q_next - args.alpha * logp2)).sum(dim=(1, 2))
+                    p2 = logp2.exp()
+                    ent2 = -(p2 * logp2).sum(dim=(1, 2))
+                    # Sum each critic's seven heads before taking the twin min.
+                    # Taking min per head first injects a large negative bias
+                    # whenever the two critics disagree per head.
+                    v2_1 = (p2 * q1_target(nxt)).sum(dim=(1, 2))
+                    v2_2 = (p2 * q2_target(nxt)).sum(dim=(1, 2))
+                    v2 = torch.min(v2_1, v2_2) + args.alpha * ent2
                     target = (rew + (args.gamma ** steps_b) * (1 - done_b) * v2).clamp(-200, 200)
                 q1_all, q2_all = q1(obs), q2(obs)
                 q1_taken = q1_all.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1)
                 q2_taken = q2_all.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1)
                 q_loss = F.mse_loss(q1_taken, target) + F.mse_loss(q2_taken, target)
+                if args.cql_weight:
+                    # Conservative penalty: push down unexecuted actions so the
+                    # critic cannot rank random actions above the data action.
+                    cql1 = (torch.logsumexp(q1_all, dim=-1).sum(1) - q1_taken).mean()
+                    cql2 = (torch.logsumexp(q2_all, dim=-1).sum(1) - q2_taken).mean()
+                    q_loss = q_loss + args.cql_weight * (cql1 + cql2)
                 opt_q.zero_grad(); q_loss.backward()
                 nn.utils.clip_grad_norm_(list(q1.parameters()) + list(q2.parameters()), 10); opt_q.step()
 
@@ -508,10 +529,15 @@ def main() -> int:
                     # AWAC: advantage-weighted BC on the real buffer actions.  The
                     # actor never takes a gradient through Q on an invented action.
                     with torch.no_grad():
-                        q_min = torch.min(q1(obs), q2(obs))
+                        q1_val, q2_val = q1(obs), q2(obs)
                         probs = F.softmax(actor(obs).detach(), dim=-1)
-                        v = (probs * q_min).sum(dim=(1, 2))
-                        q_data = q_min.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1)
+                        # Same fix as the target: reduce the seven heads to a
+                        # scalar for each critic, then take the twin min.
+                        v = torch.min((probs * q1_val).sum(dim=(1, 2)),
+                                      (probs * q2_val).sum(dim=(1, 2)))
+                        q_data = torch.min(
+                            q1_val.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1),
+                            q2_val.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1))
                         advantage = q_data - v
                         adv_norm = (advantage - advantage.mean()) / (advantage.std() + 1e-6)
                         weight = torch.where(adv_norm > 0,
@@ -545,7 +571,8 @@ def main() -> int:
         fps = (len(envs) * args.envs * args.steps_per_iter) / max(1e-6, time.time() - iter_start)
         q_val = float(q_loss.detach()) if online.size >= args.batch else 0.0
         pi_val = float(pi_loss.detach()) if online.size >= args.batch else 0.0
-        if updates != last_eval and updates > 0 and updates % args.eval_every < args.updates_per_iter:
+        if (args.eval_every > 0 and updates != last_eval and updates > 0
+                and updates % args.eval_every < args.updates_per_iter):
             outcome, seconds, progress, steps, rsi_mean = evaluate(ema_actor, args, device, generator, mean, var,
                                                                   expert_actions)
             print(f"EVAL updates={updates} outcome={outcome} time={seconds:.2f} progress={progress:.0f} "

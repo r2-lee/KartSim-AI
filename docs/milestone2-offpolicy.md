@@ -158,3 +158,13 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
 - 诊断：专家状态上 Q(expert) ≈ −22.4、Q(BC) ≈ −22.4、Q(random) ≈ −17.0，critic 把随机动作排得更高；
   AWAC 正优势权重因此把 actor 推离 BC。先修 critic（demo-only/CQL/BCQ，验收 Q(expert)>Q(random)），
   再解冻 actor；critic 未修好前不要进 2c。
+
+## 2b 续：critic 负向螺旋修复（2026-12-09）
+
+- 根因：target 原来逐头 `min(q1,q2)` 再求和；各头偏置相反时 `sum min << min sum`，把 Q 拖到 −20~−30。
+- 修复：先按头求和再取标量 min；QNet 改 dueling `V(s)/H + A - mean A`；CQL 0.05；支持 `--eval-every 0`。
+- Step 1（冻结 actor 5k）：Q(expert) +1.51、Q(random) −11.36、排序正确率 100%、Q-MC corr 0.825，通过。
+- Step 2（解冻 actor）：2k = 1326 m（首次超过 BC 773.5），3k–7k 掉回 222–236 m；
+  6984 updates 时 critic 仍健康（Q(expert) +2.35 vs Q(random) −14.93，corr 0.971）。
+- 结论：critic 已修好，**问题在 actor 更新**；2b 未通过，先不要进 2c。下一步优先 demo-only actor 更新、
+  Q-filtered BC 或 DAgger。
