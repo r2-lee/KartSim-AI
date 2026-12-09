@@ -190,3 +190,14 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
 - 数据集 `multi-13-geom.npz`：24,090 帧 / 4 条，带 `traj_id/traj_start/traj_len/traj_race_s`；
   4 帧堆叠必须按 `traj_id` 分段，不能跨轨迹。
 - 多轨迹 4 帧几何 BC（hidden 512、等权 vs 成绩加权）待确认后开始。
+
+## 多轨迹 4 帧几何 BC（2026-12-09）
+
+- 数据 `multi-13-geom.npz` 24,090 帧/4 条；per-traj 4 帧堆叠，禁止跨轨迹。
+- `bc_pretrain.py` 支持 `--hidden` 和 `--race-weight-scale`；`bc_race.py` 读取 hidden、reference 可选；
+  `bc_collect.py` 支持 `--dual-boost/--expert-start`。
+- 闭环：512 等权 272.3 m、512 加权 498.6 m、256 等权 366.5 m、**256 加权 1028.6 m**（单轨迹 773.5 m）。
+  训练 loss 0.005–0.015、val 在 epoch 10 后上升；512 更差，不是容量不足。
+- 判断：多轨迹同状态动作多模态冲突，确定性 MLP 平均后闭环掉线。救援扫描（dualBoost auto / expertStart 0）
+  未能救回 9 条脱轨轨迹；4 条是当前可用集合。
+- 下一步：用 256 加权 1028.6 m 作 BC init 进 PPO；多轨迹 BC 需条件化/mixture/GRU，不再加大 hidden/权重。

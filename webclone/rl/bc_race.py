@@ -26,7 +26,7 @@ from bc_pretrain import BCPolicy, HEADS
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--checkpoint", type=Path, required=True)
-    ap.add_argument("--reference", type=Path, required=True)
+    ap.add_argument("--reference", type=Path, default=None)
     ap.add_argument("--max-steps", type=int, default=7000)
     ap.add_argument("--name", default="bc")
     ap.add_argument("--geom-obs", action="store_true")
@@ -39,7 +39,8 @@ def main() -> int:
     if not checkpoint.get("heldPulse") or list(checkpoint.get("heads") or []) != HEADS:
         raise SystemExit("not a Held+Pulse BC checkpoint")
     frame_stack = int(checkpoint.get("frameStack", 1))
-    policy = BCPolicy(frame_stack * 152)
+    hidden = int(checkpoint.get("hidden", 256))
+    policy = BCPolicy(frame_stack * 152, hidden)
     policy.load_state_dict({key: value for key, value in checkpoint["policy"].items()
                             if key.startswith("actor.")}, strict=False)
     policy.eval()

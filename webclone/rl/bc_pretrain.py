@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 import held_pulse
 
@@ -48,6 +49,9 @@ def main() -> int:
     ap.add_argument("--val-fraction", type=float, default=0.1)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--frame-stack", type=int, default=1)
+    ap.add_argument("--hidden", type=int, default=256)
+    ap.add_argument("--race-weight-scale", type=float, default=0.0,
+                    help="exp(-scale*(race_s-min_race_s)) sample weight; 0 = equal weight")
     args = ap.parse_args()
 
     torch.manual_seed(args.seed)
@@ -63,22 +67,37 @@ def main() -> int:
     var = np.maximum(var, 1e-6)
     normalized = np.clip((obs - mean) / np.sqrt(var), -10, 10).astype(np.float32)
     n = len(obs)
+    traj_id = data["traj_id"].astype(np.int64) if "traj_id" in data else None
     if args.frame_stack > 1:
         frames = np.zeros((n, args.frame_stack, 152), dtype=np.float32)
-        for k in range(args.frame_stack):
-            shift = min(args.frame_stack - 1 - k, n - 1)
-            frames[:, k] = (np.concatenate([np.repeat(normalized[:1], shift, axis=0), normalized[:n - shift]], axis=0)
-                            if shift else normalized)
+        groups = ([np.arange(n)] if traj_id is None
+                  else [np.nonzero(traj_id == tid)[0] for tid in np.unique(traj_id)])
+        for index in groups:
+            local = normalized[index]
+            count = len(index)
+            for k in range(args.frame_stack):
+                shift = min(args.frame_stack - 1 - k, count - 1)
+                frames[index, k] = (np.concatenate([np.repeat(local[:1], shift, axis=0),
+                                                    local[:count - shift]], axis=0)
+                                    if shift else local)
         normalized = frames.reshape(n, args.frame_stack * 152)
+    sample_w = np.ones(n, dtype=np.float32)
+    if args.race_weight_scale > 0 and traj_id is not None and "traj_race_s" in data:
+        races = data["traj_race_s"].astype(np.float32)
+        min_race = float(races.min())
+        sample_w = np.exp(-args.race_weight_scale * (races[traj_id] - min_race)).astype(np.float32)
+        print(f"race weights min/mean/max {sample_w.min():.3f}/{sample_w.mean():.3f}/{sample_w.max():.3f}",
+              flush=True)
     order = np.random.permutation(n)
     val_n = max(1, int(n * args.val_fraction))
     val_idx, train_idx = order[:val_n], order[val_n:]
     train_x = torch.from_numpy(normalized[train_idx])
     train_y = torch.from_numpy(states[train_idx])
+    train_w = torch.from_numpy(sample_w[train_idx])
     val_x = torch.from_numpy(normalized[val_idx])
     val_y = torch.from_numpy(states[val_idx])
 
-    model = BCPolicy(args.frame_stack * 152)
+    model = BCPolicy(args.frame_stack * 152, args.hidden)
     optim = torch.optim.Adam(model.parameters(), lr=args.lr)
     loss_fn = nn.CrossEntropyLoss()
     best = float("inf")
@@ -92,7 +111,10 @@ def main() -> int:
             index = permutation[start:start + args.batch]
             x, y = train_x[index], train_y[index]
             logits = model(x)
-            loss = sum(loss_fn(logits[:, h, :], y[:, h]) for h in range(len(HEADS))) / len(HEADS)
+            ce = sum(F.cross_entropy(logits[:, h, :], y[:, h], reduction="none")
+                     for h in range(len(HEADS))) / len(HEADS)
+            weight = train_w[index]
+            loss = (ce * weight).sum() / weight.sum().clamp(min=1e-6)
             optim.zero_grad()
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -129,6 +151,8 @@ def main() -> int:
         },
         "heads": HEADS,
         "frameStack": args.frame_stack,
+        "hidden": args.hidden,
+        "raceWeightScale": args.race_weight_scale,
         "heldPulse": True,
         "actionKeys": list(held_pulse.KEYS),
         "state": {"steps": int(n), "rounds": args.epochs, "best": None,
