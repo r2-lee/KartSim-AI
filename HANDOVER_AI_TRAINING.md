@@ -597,6 +597,20 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
 - 结论：KL 1.2 这条“加大锚定”的路线失败，不是“再跑久一点就会好”。下一步应改
   eval（EMA actor）/ 加 demo BC CE / 改 actor 更新节奏，而不是继续拉长训练。2c 未启动。
 
+**ppo-geom-4：`--bc-kl 0` + 多轨迹 demo BC CE 0.4 + EMA eval（2026-12-09，验证中）**
+
+- 代码：
+  - `--bc-data` 支持 `traj_id` 分段的 4 帧 608 栈（`demo_frame_stack`），BC CE 改为**无权重**；
+  - `--bc-kl 0` 时不再冻结全状态 KL；`--bc-data` 模式也冻结 `obs_mean/obs_var`
+    （`if args.bc_kl <= 0 and not args.bc_data: policy.update_norm(...)`）；
+  - 新增只读 `--ema-tau 0.05`：每轮更新 `ema_policy`，eval 同步打印 `EMA RACE ... det`，不影响训练/best。
+- 8-env smoke：freeze 2 轮，解冻后 round 4 det **1852 m**。
+- 160-env 正式验证（`--hours 1.8`，约 200–300 轮）：
+  - round 20/40（freeze 期）= **1029 m**；
+  - round 60 = 主 det **978 m**、EMA det **232 m**（EMA 还没帮忙）；
+  - 0.27 h 时继续运行，目标是在 200–300 轮看到 >2500–3500 m 再决定是否跑满 6 h。
+- 目前状态：运行中，尚未结论。
+
 ### A.8 快速命令
 
 ```bash

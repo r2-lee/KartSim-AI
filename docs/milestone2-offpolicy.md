@@ -222,3 +222,10 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
 - KL 1.2 比 KL 0.5 更差（同轮 60/80：274/272 vs 963/1812），按决策数对齐也远落后 m1b。
 - 3.24 h / 600 轮停止，6 h 预算未用完。结论：加大 KL 锚定这条路线失败；下一步改
   EMA eval、demo BC CE 或 actor 更新节奏。日志 `selfdrive/ppo-geom-3.log`。
+
+### ppo-geom-4：bc_kl 0 + demo BC CE 0.4 + EMA eval（2026-12-09，验证中）
+
+- `--bc-data` 支持 traj_id 分段的 608 四帧栈，BC CE 无权重；`--bc-data` 模式冻结 obs 归一化。
+- 新增只读 `--ema-tau 0.05`，eval 同步打印 `EMA RACE ... det`。
+- 8-env smoke 解冻后 round 4 = 1852 m；160-env 正式验证 round 20/40 = 1029 m，round 60 = 978 m（EMA 232 m）。
+- `--hours 1.8` 验证窗口，目标 200–300 轮看到 2500–3500 m 再决定跑满 6 h；当前运行中。

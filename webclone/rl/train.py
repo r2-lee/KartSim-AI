@@ -495,6 +495,21 @@ def frame_stack_weights(weights, k, env_dim):
     return updated
 
 
+def demo_frame_stack(obs, traj_id, k):
+    """Build k-frame stacks inside each demonstration trajectory."""
+    n, dim = len(obs), obs.shape[1]
+    frames = np.zeros((n, k, dim), dtype=np.float32)
+    for tid in np.unique(traj_id):
+        index = np.nonzero(traj_id == tid)[0]
+        local = obs[index]
+        count = len(index)
+        for j in range(k):
+            shift = min(k - 1 - j, count - 1)
+            frames[index, j] = (np.concatenate([np.repeat(local[:1], shift, axis=0), local[:count - shift]], axis=0)
+                                if shift else local)
+    return frames.reshape(n, k * dim)
+
+
 def pipeline_groups(workers, groups):
     """Split env processes into contiguous groups that take turns: one simulates while the next gets its actions."""
     groups = max(1, min(groups, workers))
@@ -876,6 +891,8 @@ def main():
                     help="weight of the frozen-BC KL anchor on every rollout state (requires --init)")
     ap.add_argument("--bc-kl-decay-hours", type=float, default=0.0,
                     help="hours over which --bc-kl decays to 0 (0 keeps it constant)")
+    ap.add_argument("--ema-tau", type=float, default=0.0,
+                    help="read-only EMA actor for eval (0 = off); 0.05 is a smooth evaluation copy")
     ap.add_argument("--init", default="",
                     help="start from the network in this file (another run's best.pt or last.pt); counters start at zero")
     ap.add_argument("--reset-ret-norm", action="store_true",
@@ -1205,25 +1222,23 @@ def main():
     optim = torch.optim.Adam(policy.parameters(), lr=args.lr, eps=1e-5)
     state = {"steps": 0, "rounds": 0, "best": None, "farthest_m": 0.0,
              "ret_mean": 0.0, "ret_var": 1.0, "ret_count": 1e-4}
-    bc_obs = bc_states = bc_class_weights = None
+    bc_obs = bc_states = None
     bc_schedule = {"weight": 0.0, "freeze_actor": bool(args.freeze_actor_rounds), "kl": 0.0}
     if args.bc_data:
         if not args.held_pulse:
             ap.error("--bc-data is only used with --held-pulse")
         data = np.load(args.bc_data)
-        bc_obs = torch.from_numpy(data["obs"].astype(np.float32))
+        bc_values = data["obs"].astype(np.float32)
+        if FRAME_STACK > 1:
+            if "traj_id" not in data:
+                ap.error("--frame-stack > 1 with --bc-data requires traj_id in the npz")
+            bc_values = demo_frame_stack(bc_values, data["traj_id"].astype(np.int64), FRAME_STACK)
+        bc_obs = torch.from_numpy(bc_values)
         bc_states = torch.from_numpy(data["states"].astype(np.int64))
-        if bc_obs.shape[1] != EXPECTED_OBS_DIM or bc_states.shape[1] != len(heads):
+        if bc_obs.shape[1] != input_dim or bc_states.shape[1] != len(heads):
             ap.error(f"BC data shape mismatch: obs={tuple(bc_obs.shape)} states={tuple(bc_states.shape)}")
-        rows = []
-        for head in range(len(heads)):
-            counts = np.bincount(bc_states[:, head].numpy(), minlength=4).astype(np.float32)
-            weight = 1.0 / (counts + 1.0)
-            weight /= weight.mean()
-            rows.append(torch.tensor(weight))
-        bc_class_weights = torch.stack(rows)
         bc_schedule["weight"] = args.bc_weight
-        print(f"BC CE data: {len(bc_obs)} samples, weight {args.bc_weight:g} -> 0 in "
+        print(f"BC CE data: {len(bc_obs)} samples, unweighted, weight {args.bc_weight:g} -> 0 in "
               f"{args.bc_decay_hours:g} h", flush=True)
 
     if args.race:
@@ -1282,6 +1297,12 @@ def main():
     if args.ret_var_init is not None:
         state.update({"ret_mean": 0.0, "ret_var": args.ret_var_init, "ret_count": 1e-4})
         print(f"return normalization prior: ret_var={args.ret_var_init:g}", flush=True)
+    ema_policy = None
+    if args.ema_tau > 0:
+        ema_policy = copy.deepcopy(policy).eval()
+        for parameter in ema_policy.parameters():
+            parameter.requires_grad_(False)
+        print(f"EMA eval actor: tau={args.ema_tau:g}", flush=True)
     (out / "config.json").write_text(json.dumps(vars(args), indent=1))
 
     def make_worker(i, remote=None):
@@ -1411,8 +1432,7 @@ def main():
                     bc_x = policy.norm(bc_obs[bc_index].to(device))
                     bc_y = bc_states[bc_index].to(device)
                     parts = policy.actor(bc_x).split(heads, dim=-1)
-                    bc_ce = sum(F.cross_entropy(parts[h], bc_y[:, h],
-                                                weight=bc_class_weights[h].to(device))
+                    bc_ce = sum(F.cross_entropy(parts[h], bc_y[:, h])
                                 for h in range(len(heads))) / len(heads)
                     loss = loss + bc_schedule["weight"] * bc_ce
                 if bc_ref is not None and bc_schedule["kl"] > 0 and not bc_schedule["freeze_actor"]:
@@ -1441,7 +1461,7 @@ def main():
                     break
             if kl_stopped:
                 break
-        if args.bc_kl <= 0:
+        if args.bc_kl <= 0 and not args.bc_data:
             policy.update_norm(flat_obs)
         return kls, v_losses, entropies
 
@@ -1607,6 +1627,10 @@ def main():
             actor.load_state_dict(policy.state_dict())
         state["steps"] += T * B
         state["rounds"] += 1
+        if ema_policy is not None:
+            with torch.no_grad():
+                for ema_parameter, parameter in zip(ema_policy.parameters(), policy.parameters()):
+                    ema_parameter.mul_(1 - args.ema_tau).add_(parameter, alpha=args.ema_tau)
         round_s = time.time() - round_start
         update_s = time.time() - update_start
         fps = T * B / round_s
@@ -1657,6 +1681,10 @@ def main():
                 runner = actor if split else policy
                 run_device = act_device if split else device
                 det = race(runner, eval_env, run_device, True, args.repeat, out / "STOP")
+                if ema_policy is not None:
+                    ema = race(ema_policy, eval_env, run_device, True, args.repeat, out / "STOP")
+                    print(f"EMA RACE round={state['rounds']} hours={hours:.2f} det={ema[0]} "
+                          f"{ema[1]:.2f} s ({ema[2]:.0f} m)", flush=True)
                 if args.eval_races > 1:
                     # Each sampled race gets its own KSV so the fastest one can
                     # become a real self-play ghost; the det record is untouched.
