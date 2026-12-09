@@ -140,3 +140,9 @@ Q 不再爆炸，BC 能在 warmup 和短时间解冻后守住 518 m，但还没�
 - RSI 0.4、actor-every 3、actor lr 1e-5、KL 2.0、EMA tau 0.01；eval 用 EMA + 5 个固定 RSI 起点。
 - 8 envs 3000 updates：full 474/272/623/273/750；rsi_mean 436/364/458/458/494。
 - 末点改善但 full 仍震荡；跑 10k updates 确认后再决定 2a 放行。
+
+## 2a-f-long（10k updates）
+
+full-start 474/623/750/554/330/736/752/499/743/866；rsi_mean 436/458/494/473/517/421/465/529/516/478。
+best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 330–866 震荡、rsi_mean 不单调。
+2a 严格验收未过；可作为“条件通过”进入 2b，并继续监控 EMA/full-start。
