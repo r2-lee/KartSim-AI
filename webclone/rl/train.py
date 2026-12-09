@@ -1110,11 +1110,12 @@ def main():
     else:
         saved_heads = checkpoint_heads(checkpoint) if checkpoint is not None else None
     saved_obs_dim = len(checkpoint["policy"]["obs_mean"]) if checkpoint is not None else None
-    saved_finish = saved_obs_dim == EXPECTED_OBS_DIM
+    expected_input = EXPECTED_OBS_DIM * args.frame_stack
+    saved_finish = saved_obs_dim in (EXPECTED_OBS_DIM, expected_input)
     if checkpoint is not None:
-        if saved_obs_dim != EXPECTED_OBS_DIM and not (
+        if saved_obs_dim not in (EXPECTED_OBS_DIM, expected_input) and not (
                 args.init and not args.resume and saved_obs_dim == 87):
-            ap.error(f"checkpoint uses a retired observation layout; start a new {EXPECTED_OBS_DIM}-input run")
+            ap.error(f"checkpoint uses a retired observation layout; start a new {expected_input}-input run")
     if args.resume and checkpoint is not None and int(checkpoint.get("args", {}).get("repeat", BASE_REPEAT)) != args.repeat:
         ap.error("--resume must keep the checkpoint's --repeat; use --init and a new --name to change the decision rhythm")
     if args.resume and checkpoint is not None \

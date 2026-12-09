@@ -236,3 +236,11 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
   160 6837 m → 180 **首次完赛 183.39 s** → 220 154.66 s → 260 **150.40 s（best）**。
 - 训练 round 274：速度 186.7 km/h、episode 2084 m、stalled 0、entropy 1.42；EMA 反而更慢（167.01 s）。
 - 路线有效，但仍慢于 league1 106.05 s；1.8 h 验证窗口结束后用 best.pt resume 跑满 6 h 冲 <106 s。
+
+### ppo-geom-4 验证最终与 6 h 速度阶段（2026-12-10）
+
+- 1.8 h 窗口 round 300–400：300 **142.58 s（best）**；320 noProgress 115.46 s（5662 m）；
+  340 149.38；360 149.09；380 145.71；400 147.17；best **142.576 s**，自动停止。
+- 从 best.pt `--resume` 启动 6 h：RSI 0.2、official 0.8（约 64% full-start + 16% RSI + 20% practice）、
+  freeze 0、BC CE 0.4/4 h、KL 0；日志 `selfdrive/ppo-geom-4b.log`。
+- 修复 608 checkpoint 的 resume 检查（接受 `152 * frame_stack`）。

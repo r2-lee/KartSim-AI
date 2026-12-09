@@ -39,8 +39,9 @@
   median 仍 inf。6 h run 在 round 160 停止。见 A.16。
 - **ppo-geom-4 突破（2026-12-10）**：`--bc-kl 0` + 多轨迹 demo BC CE 0.4 + EMA eval。
   round 60 978 m → 120 **3006 m** → 160 **6837 m** → 180 **首次完赛 183.39 s** →
-  200 169.42 s → 220 154.66 s → 260 **150.40 s（best）**；训练 stalled 0，速度 186.7 km/h。
-  路线有效，但 best 仍慢于 league1 106.05 s；继续跑到 1.8 h 验证窗口后用 best 续跑冲 <106 s。见 A.16。
+  260 150.40 s → 300 **142.58 s（best）**；训练 stalled 0，速度 186.7 km/h。
+  1.8 h 验证窗口在 round 400 自动停止（best 142.576 s），已从 best.pt `--resume` 跑 6 h
+  速度阶段（RSI 0.2、official 0.8）；仍慢于 league1 106.05 s。见 A.16。
 - **2b 续二（2026-12-09）**：又修了 CQL 全 batch（改为只算 demo）和 AWAC 减均值（改为严格 advantage>0），
   并加 Q-filtered BC 体检。结果：Q-filtered BC 最好只到 775.3 m（λ=0.05），λ=0.2/0.5 反而掉到 287/227 m；
   用干净 critic（demo-only CQL，Q(expert)+1.42 / Q(random)−14.93）解冻 actor，仍在 1k 内从 773.5 掉到 285 m。
@@ -617,9 +618,15 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
   - EMA det：180 = 177.09 s（完赛）、220 = 170.48 s、240 = 161.65 s、260 = 167.01 s；
     主 det 反而更好，EMA 只作为平滑参考。
   - 训练 round 274：速度 **186.7 km/h**、episode 2084 m、stalled **0.00**、entropy 1.42。
-- 结论：**demo BC CE 0.4 + `bc_kl 0` 路线有效**，从 1029 m 围栏突破到完赛，best **150.40 s**；
-  但仍慢于 league1 的 106.05 s。1.8 h 验证窗口结束后用 best.pt `--resume` 跑满 6 h，
-  继续冲 <106 s；EMA 不作为选择依据。
+- 1.8 h 窗口最终（round 300–400）：300 = **142.58 s（best）**；320 = noProgress 115.46 s（5662 m）；
+  340 = 149.38 s；360 = 149.09 s；380 = 145.71 s；400 = 147.17 s；best **142.576 s**，随后自动停止。
+- 已在 2026-12-10 从 best.pt `--resume` 启动 6 h 速度阶段：`KART_RSI_PROBABILITY=0.2`、
+  `--official 0.8`（约 64% full-start + 16% RSI + 20% practice）、`--freeze-actor-rounds 0`、
+  BC CE 0.4/4 h、`--bc-kl 0`；日志 `selfdrive/ppo-geom-4b.log`。
+- 修了 608 checkpoint 的 resume 检查：layout check 现在接受 `EXPECTED_OBS_DIM * frame_stack`
+  （之前把 608 当成“retired observation layout”拒绝续训）。
+- 结论：**demo BC CE 0.4 + `bc_kl 0` 路线有效**，从 1029 m 围栏突破到稳定完赛，best **142.576 s**；
+  但仍慢于 league1 的 106.05 s，6 h 速度阶段继续冲 <106 s；EMA 不作为选择依据。
 
 ### A.8 快速命令
 
