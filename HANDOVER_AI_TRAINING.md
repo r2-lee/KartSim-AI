@@ -149,72 +149,73 @@
 
 ### A.10 里程碑 2 开发与问题（2026-12-09，已停止）
 
-**设计**：`docs/milestone2-offpolicy.md`。2a = 帧堆叠 + Demo/Online replay + factorized Discrete SAC +
-RSI + `0x54`；2b = 赛道几何观测（替换 87..151）；2c = 201 GPU learner。当前只完成 2a 的代码与三轮试跑，
-2b/2c 尚未实现。
+**设计**：`docs/milestone2-offpolicy.md`。2a = 帧堆叠 + Demo/Online replay + off-policy（Twin-Q + AWAC）+
+RSI + `0x54`；2b = 赛道几何观测；2c = 201 GPU learner。当前 2a 的代码和 smoke 完成，2b/2c 未实现。
 
 **已完成**
 
 - `webclone/rl/train_offpolicy.py`：
-  - 4 帧堆叠（608 维）、Demo/Online replay 50/50、factorized Discrete SAC（7 头 × 4 态，28 个 Q）；
+  - 4 帧堆叠（608 维）、Demo/Online replay 50/50、Twin-Q + AWAC（7 头 × 4 态）；
   - 复用 `0x54` Held+Pulse 与 RSI（`KART_RSI_ACTIONS`）；
   - `--bc-init` 把 BC actor 复制到**当前（最新）帧列**，其余帧列为 0；
-  - `--actor-warmup-updates` 先只训 Q；`--bc-weight` 对 demo 动作加 class-weighted CE；
+  - `--actor-warmup-updates` 先只训 Q；`--bc-weight` 对 demo 动作加**无权重** CE；
+  - `--actor-lr` / `--q-lr` 分离，best.pt 按 eval 成绩保存；
   - deterministic eval（完整 2 圈）与 checkpoint。
-- smoke（8 envs）：带 `--line-obs --reference ksv-ref-checkpoints...json` 时，eval 从 BC 的 **518 m** 开始，
-  40 updates 后 **803 m**；说明 0x54/帧堆叠/demo SAC/eval 链路可用。
 
-**实际遇到的问题（关键）**
+**关键实现 bug（2026-12-09 复查发现并修复，之前 2a 结果作废）**
 
-1. **no-line 不能直接用 BC 初始化**：BC checkpoint 是在 `LINE_OBS=1` 下训的；把线权重清零/线输入置 0 后，
-   BC actor 在 full-start eval 只有 ~0 m（stall）。2a 因此暂时保留线观测；2b 的赛道几何观测必须先补上。
-2. **SAC actor 在 Q 未收敛时会冲掉 BC**：
-   - `offpolicy-2a`（06:54–07:22）：eval 2016 = **291 m**，eval 4000 = **−3 m**；
-   - 当时 q_loss 1–115 抖动、pi_loss 为负；actor 从 2000 updates 就开始更新。
-3. **加 BC 正则 + 长 warmup 只能保住 warmup 阶段**：
-   - `offpolicy-2a-b`（07:23 起）：BC CE 权重 2.0、actor warmup 5000；
-   - eval **2016/4000 = 518 m**（BC 完全保持），但 5000 后 **6016 = 227 m、8000 = 171 m**；
-     q_loss 冲到 **1134**、pi_loss 为负，BC 再次被冲坏。
-4. **`done=2` 截断 bug（已修，重要）**：
-   - env-server 的 `done` 语义：0 running、1 正常结束、**2 时间上限截断**；
-   - off-policy Q 目标最初写成 `r + γ(1-done)V(s')`，截断样本 `1-2 = -1`，目标变成 `r - γV`，Q 反向爆炸；
-   - 修复：`terminal = (done == 1)`；`done==2` 继续 bootstrap；target 再 clamp 到 `[-50,50]`；
-   - 修复后 `offpolicy-2a-c` 的 q_loss 稳定在 ~1，证明截断处理正确。
-5. **Q 稳定后 SAC actor 仍然破坏 BC**：
-   - `offpolicy-2a-c`（08:18 起）：eval **2016/4000 = 518 m**，q_loss ~1；但 actor 解冻后
-     **6016 = 139 m**，pi≈−0.36；BC 权重 2.0 + lr 3e-4 仍不够；
-   - 原因：factorized SAC 的策略梯度用 Q 对**策略自己采样、但不在 demo 数据里**的动作做外推，
-     Q 误差被 actor 放大；BC CE 只是加法正则，拉不住。
-6. **CPU SAC 很慢**：160 envs 下 fps 1.0–2.5k env steps/s；2c 的 201 GPU learner 还没做，UTD 上不去。
-7. **单帧 BC 的结构性问题仍未解**：left/right 62.5 Hz 下 88–90% 准确率，闭环会持续偏出；帧堆叠只是输入层，
-   MLP 没有时序记忆；需要 GRU/更强时序模型或更多专家轨迹。
+1. **块主序解析错误（最致命）**：env-server `writeStep` 写的是
+   `[next_obs 全 N][final_obs 全 N][tail 全 N]`，`train_offpolicy.py` 原来按
+   `(N, 2*152+6)` 行主序解析。`n=1` 时恰好重合（所以 eval 一直 518 m 正常），
+   `n>1` 时除 env 0 外全部错位：`tail` 读到的是其他 env 的观测浮点数，`done` 被
+   `astype(uint8)` 溢出成 255/254 等。**之前 `offpolicy-2a/2a-b/2a-c` 的 online 数据基本都是乱码，
+   其 eval 结论不能用来否定 SAC/off-policy 路线。**
+   修复：按块切片 `next_obs = buf[:n*152]`、`final_obs = buf[n*152:2*n*152]`、`tail = buf[2*n*152:]`。
+   同时 `FrameStack.advance()` 在 `done` 时用 **final_obs** 作为 replay 的 `next_stack` 最后一帧
+   （`done=2` 截断需要 bootstrap），再用 **next_obs** 重置交互 frames。
+2. **BC 反频率权重极端**：`w = 1/(counts+1)` 会把 5700/40/3/1 的计数权重放大到
+   `[0.0009, 0.13, 1.3, 2.6]`，稀有 tap/re-press 被放大 2000+ 倍；BC checkpoint 本身是无权重 CE 训的。
+   修复：BC CE 改回**无权重**。
+3. **Demo/Online 奖励尺度不一致**：demo 原来用 `delta/10 + 10`，online 用 env 原生 reward + 10，
+   量级差近一个数量级。修复：demo 直接读 `data["reward"]`（与 bc_collect 同源），online 用 env 原生 reward；
+   两边都只在 `done==1` 时加 `+50` 完赛奖，不再额外加 10。
+4. **`done=2` 截断被当 terminal**：env-server done 0 running / 1 正常结束 / 2 时间上限截断；
+   Q 目标用原始 done 算 `1-done`，截断样本变成 `-1`，target 反向爆炸（loss 1134）。
+   修复：`terminal = (done == 1)`，`done==2` 继续 bootstrap；target 再 clamp `[-100,100]`。
+5. **SAC actor 对 Q 外推动作求梯度**：换成 **Twin-Q + AWAC**（只对 buffer 里的真实动作做
+   advantage-weighted CE），actor lr 降到 5e-5（smoke2 用 1e-5），Q lr 3e-4，beta 1.0。
 
-**2a 三轮结果总表**
+**修复后的 smoke（8 envs，line obs + reference，BC 初始化）**
 
 | run | 配置 | eval |
 |---|---|---|
-| `offpolicy-2a` | 无 BC 正则，warmup 2000 | 2016: 291 m；4000: −3 m |
-| `offpolicy-2a-b` | BC CE 2.0，warmup 5000 | 2016/4000: 518 m；6016: 227 m；8000: 171 m（q 爆） |
-| `offpolicy-2a-c` | + done=2 修复 | 2016/4000: 518 m；6016: **139 m**（q~1，actor 仍坏） |
+| `offpolicy-fix-smoke` | actor lr 5e-5，BC 2.0，warmup 100 | 104: **296 m**；200: **641 m**；304: **418 m**；q≈0.08 |
+| `offpolicy-fix-smoke2` | actor lr 1e-5，BC 10，warmup 200 | 104/200: **518 m**；304: **516 m**；400: **299 m**；504: **324 m**；q≈0.04–0.09 |
 
-**当前决定**：09:00 前已按用户要求停止所有训练，不再开新实验。2a 未达成任何成绩目标
-（仍是 full-start 518 m stall，best eval 不是完赛）。
+结论：
 
-**下一步建议（按优先级）**
+- 块主序/奖励/Q/截断修复正确：**q_loss 不再爆炸**（从 1134 降到 0.04–0.09），
+  BC 初始化在 warmup 期完整保持 518 m。
+- AWAC 解冻后**短时间能守住 518 m（smoke2 到 304 updates 还有 516 m）**，但之后仍会掉；
+  目前没有稳定提升，也没有完赛。
+- 旧的三轮 2a 结果（291/−3、227/171、139 m）**受块解析和权重 bug 污染，不能作为算法结论**。
 
-1. **把 actor 目标从 SAC 换成 AWAC**：只对 demo/online 数据里的动作算 advantage-weighted CE，
-   不对 Q 外推的动作做梯度；actor lr 降到 1e-5，BC 权重 5–10，warmup 10000；
-2. **twin-Q / CQL 保守项**：降低因子化 Q 的过估计；或直接用 IQL/AWAC 的 V/Q 目标；
-3. **2b 赛道几何观测**：先补 16–20 个 route 点的 dx/dz/dy、路宽、曲率，替换 87..151，再关闭 line obs；
-4. **2c 201 GPU learner**：只有在 202 CPU 的 update 成为瓶颈时启用；否则先单机跑通；
-5. 单帧 MLP 加 GRU/帧堆叠仍不够时，再考虑更多专家轨迹或 DAgger。
+**未完成/下一步（按优先级）**
+
+1. **n-step（10–16）还没实现**：62.5 Hz 下 1-step TD 传播太慢；这是下一步最可能提升收敛的改动。
+2. **AWAC/BC 稳定性**：actor lr 1e-5、BC 权重 10 只能守住 ~100 个 actor updates；需要更长 warmup、
+   更强 BC 或冻结 actor 更久；acceptance 是解冻后 eval 不再掉回 <518。
+3. **2b 赛道几何观测**：用 16–20 个 route 点的 dx/dz/dy、路宽、曲率替换 87..151；
+   用新观测重采 91.904 专家数据，训 4 帧几何 BC，彻底关闭 `LINE_OBS=1`。
+4. **2c 201 GPU learner**：202 CPU 的 off-policy fps 只有 1–2.5k；只有 update 成为瓶颈时再启用。
+5. **单帧/MLP 时序问题**：即使帧堆叠，MLP 仍无时序记忆；需要 GRU 或更多专家轨迹。
 
 **代码/提交**
 
 - `webclone/rl/train_offpolicy.py`、`docs/milestone2-offpolicy.md`
-- `f42093c`（2a trainer）、`cb6a795`（BC 正则 + 2a-b）、`fee1ac8`/`08560ca`（2a-b eval）、
-  `d1f8136`（done=2 修复 + 2a-c）
-- 202 日志：`selfdrive/offpolicy-2a*.log`、checkpoint `selfdrive/offpolicy-2a*/`；所有进程已停止。
+- 提交：`f42093c`、`cb6a795`、`fee1ac8`、`08560ca`、`d1f8136`、`b637da2`；本次 2a-fix 提交见最新 commit。
+- 202 日志：`selfdrive/offpolicy-2a*.log`、`selfdrive/offpolicy-fix-smoke*.log`；
+  checkpoint 在 `selfdrive/offpolicy-2a*/`、`offpolicy-fix-smoke*/`；所有训练进程已停止。
 
 ### A.8 快速命令
 

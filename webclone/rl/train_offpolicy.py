@@ -77,10 +77,17 @@ class HeldPulseEnv:
         self.process.stdin.write(b"\x54" + payload)
         self.process.stdin.flush()
         raw = self.process.stdout.read(self.n * (2 * OBS_DIM + 6) * 4)
-        values = np.frombuffer(raw, dtype=np.float32).reshape(self.n, 2 * OBS_DIM + 6)
-        obs = values[:, :OBS_DIM].copy()
-        tail = values[:, 2 * OBS_DIM:]
-        return obs, tail[:, 0].copy(), tail[:, 1].astype(np.uint8), tail[:, 2].astype(np.int64), tail[:, 3].copy(), tail[:, 5].copy()
+        buf = np.frombuffer(raw, dtype=np.float32)
+        n_obs = self.n * OBS_DIM
+        # env-server writes three block-major regions, not one row per env:
+        #   [0:n_obs]              next_obs (after any auto-reset)
+        #   [n_obs:2*n_obs]        final_obs (before auto-reset)
+        #   [2*n_obs:2*n_obs+6*n]  tail (reward, done, outcome, progress, steps, raceMs)
+        next_obs = buf[:n_obs].reshape(self.n, OBS_DIM).copy()
+        final_obs = buf[n_obs:2 * n_obs].reshape(self.n, OBS_DIM).copy()
+        tail = buf[2 * n_obs:].reshape(self.n, 6)
+        return (next_obs, final_obs, tail[:, 0].copy(), tail[:, 1].astype(np.uint8),
+                tail[:, 2].astype(np.int64), tail[:, 3].copy(), tail[:, 5].copy())
 
     def close(self):
         try:
@@ -105,6 +112,17 @@ class FrameStack:
         stack = self.frames.reshape(self.n, self.k * self.obs_dim).copy()
         for i in np.nonzero(dones)[0]:
             self.frames[i] = obs[i]
+        return stack
+
+    def advance(self, next_obs: np.ndarray, final_obs: np.ndarray, dones: np.ndarray) -> np.ndarray:
+        """Build the replay next_stack with final_obs on terminal/truncated steps,
+        then reset the interaction stack to the post-auto-reset next_obs."""
+        last = np.where((dones > 0)[:, None], final_obs, next_obs)
+        self.frames[:, :-1] = self.frames[:, 1:].copy()
+        self.frames[:, -1] = last
+        stack = self.frames.reshape(self.n, self.k * self.obs_dim).copy()
+        for i in np.nonzero(dones)[0]:
+            self.frames[i] = next_obs[i]
         return stack
 
 
@@ -162,8 +180,11 @@ def demo_transitions(path: Path, frame_stack: int, line_obs: bool, gamma: float,
     data = np.load(path)
     obs = data["obs"].astype(np.float32)
     states = data["states"].astype(np.uint8)
-    progress = data["progress"].astype(np.float64)
     done = data["done"].astype(np.uint8)
+    # Same native env reward as the online buffer; only the finish bonus is added,
+    # so demo and online targets share one scale.
+    rewards = data["reward"].astype(np.float32).copy()
+    rewards[done == 1] += 50.0
     if not line_obs:
         obs[:, 87:] = 0.0
     obs = np.clip((obs - mean) / np.sqrt(var), -10, 10).astype(np.float32)
@@ -175,11 +196,6 @@ def demo_transitions(path: Path, frame_stack: int, line_obs: bool, gamma: float,
                         if shift else obs)
     stacks = frames.reshape(n, frame_stack * OBS_DIM)
     next_stacks = np.concatenate([stacks[1:], stacks[-1:]], axis=0)
-    delta = np.zeros(n, dtype=np.float32)
-    delta[:-1] = progress[1:] - progress[:-1]
-    delta[done > 0.5] = 0.0
-    rewards = np.maximum(delta / 10.0, -1.0)
-    rewards[done > 0.5] += 10.0
     return stacks, states, rewards, next_stacks, done
 
 
@@ -207,8 +223,8 @@ def evaluate(actor: Actor, args, device, generator, mean, var):
         for step in range(7000):
             stack = frame.frames.reshape(1, -1)
             states = act(actor, torch.from_numpy(stack).to(device), generator, True)
-            next_obs, reward, done, outcome, progress, race_ms = env.step(encode_states(states))
-            frame.push(norm(next_obs), done)
+            next_obs, final_obs, reward, done, outcome, progress, race_ms = env.step(encode_states(states))
+            frame.advance(norm(next_obs), norm(final_obs), done)
             if done[0]:
                 return int(outcome[0]), float(race_ms[0]) / 1000.0, float(progress[0]), step + 1
         return 0, 0.0, float(progress[0]), 7000
@@ -233,6 +249,9 @@ def main() -> int:
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--gamma", type=float, default=0.997)
     ap.add_argument("--alpha", type=float, default=0.01)
+    ap.add_argument("--actor-lr", type=float, default=5e-5)
+    ap.add_argument("--q-lr", type=float, default=3e-4)
+    ap.add_argument("--beta", type=float, default=1.0)
     ap.add_argument("--tau", type=float, default=0.005)
     ap.add_argument("--demo-ratio", type=float, default=0.5)
     ap.add_argument("--actor-warmup-updates", type=int, default=1000)
@@ -260,16 +279,21 @@ def main() -> int:
     stack_dim = args.frame_stack * OBS_DIM
 
     actor = Actor(stack_dim, args.hidden).to(device)
-    q = QNet(stack_dim, args.hidden).to(device)
-    q_target = QNet(stack_dim, args.hidden).to(device)
-    q_target.load_state_dict(q.state_dict())
+    q1 = QNet(stack_dim, args.hidden).to(device)
+    q2 = QNet(stack_dim, args.hidden).to(device)
+    q1_target = QNet(stack_dim, args.hidden).to(device)
+    q2_target = QNet(stack_dim, args.hidden).to(device)
+    q1_target.load_state_dict(q1.state_dict())
+    q2_target.load_state_dict(q2.state_dict())
     if args.resume:
         ckpt = torch.load(args.resume, map_location="cpu", weights_only=False)
         actor.load_state_dict(ckpt["actor"])
-        q.load_state_dict(ckpt["q"])
-        q_target.load_state_dict(ckpt["q"])
-    opt_a = torch.optim.Adam(actor.parameters(), lr=args.lr)
-    opt_q = torch.optim.Adam(q.parameters(), lr=args.lr)
+        q1.load_state_dict(ckpt.get("q1", ckpt.get("q")))
+        q2.load_state_dict(ckpt.get("q2", ckpt.get("q1", ckpt.get("q"))))
+        q1_target.load_state_dict(q1.state_dict())
+        q2_target.load_state_dict(q2.state_dict())
+    opt_a = torch.optim.Adam(actor.parameters(), lr=args.actor_lr)
+    opt_q = torch.optim.Adam(list(q1.parameters()) + list(q2.parameters()), lr=args.q_lr)
 
     demo_raw = np.load(args.demo)["obs"].astype(np.float32)
     if not args.line_obs:
@@ -306,11 +330,7 @@ def main() -> int:
         args.demo, args.frame_stack, args.line_obs, args.gamma, mean, var)
     demo_obs_t = torch.from_numpy(d_obs).float()
     demo_act_t = torch.from_numpy(d_act).long()
-    bc_rows = []
-    for h in range(H):
-        counts = np.bincount(d_act[:, h], minlength=S).astype(np.float32)
-        w = 1.0 / (counts + 1.0); w /= w.mean(); bc_rows.append(torch.tensor(w))
-    bc_class = torch.stack(bc_rows)
+    bc_class = None
     demo.add(d_obs, d_act, d_rew, d_next, d_done)
     online = Replay(args.buffer, stack_dim)
     print(f"demo transitions {demo.size}; frame stack {args.frame_stack}; device {device}", flush=True)
@@ -335,6 +355,7 @@ def main() -> int:
     env_steps = updates = 0
     episode_reward = np.zeros(args.workers * args.envs, dtype=np.float64)
     last_eval = -1
+    best_key = None
     while updates < args.updates and (time.time() - started) / 3600 < args.hours:
         iter_start = time.time()
         for _ in range(args.steps_per_iter):
@@ -343,11 +364,12 @@ def main() -> int:
             actions = encode_states(states)
             offset = 0
             for env, frame in zip(envs, frames):
-                obs, reward, done, outcome, progress, race_ms = env.step(actions[offset:offset + args.envs])
-                obs = norm(obs)
+                next_obs, final_obs, reward, done, outcome, progress, race_ms = env.step(actions[offset:offset + args.envs])
+                next_obs = norm(next_obs)
+                final_obs = norm(final_obs)
                 reward = reward.astype(np.float64).copy()
-                reward[(done == 1) & (outcome == 1)] += 10.0
-                next_stack = frame.push(obs, done)
+                reward[(done == 1) & (outcome == 1)] += 50.0
+                next_stack = frame.advance(next_obs, final_obs, done)
                 online.add(stacks[offset:offset + args.envs], states[offset:offset + args.envs], reward, next_stack, done)
                 episode_reward[offset:offset + args.envs] += reward
                 offset += args.envs
@@ -372,28 +394,44 @@ def main() -> int:
 
                 with torch.no_grad():
                     logp2 = F.log_softmax(actor(nxt), dim=-1)
-                    q2 = q_target(nxt)
-                    v2 = (logp2.exp() * (q2 - args.alpha * logp2)).sum(dim=(1, 2))
-                    target = (rew + args.gamma * (1 - done_b) * v2).clamp(-50, 50)
-                q_all = q(obs)
-                q_taken = q_all.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1)
-                q_loss = F.mse_loss(q_taken, target)
-                opt_q.zero_grad(); q_loss.backward(); nn.utils.clip_grad_norm_(q.parameters(), 10); opt_q.step()
+                    q_next = torch.min(q1_target(nxt), q2_target(nxt))
+                    v2 = (logp2.exp() * (q_next - args.alpha * logp2)).sum(dim=(1, 2))
+                    target = (rew + args.gamma * (1 - done_b) * v2).clamp(-100, 100)
+                q1_all, q2_all = q1(obs), q2(obs)
+                q1_taken = q1_all.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1)
+                q2_taken = q2_all.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1)
+                q_loss = F.mse_loss(q1_taken, target) + F.mse_loss(q2_taken, target)
+                opt_q.zero_grad(); q_loss.backward()
+                nn.utils.clip_grad_norm_(list(q1.parameters()) + list(q2.parameters()), 10); opt_q.step()
 
                 pi_loss = torch.tensor(0.0)
                 if updates >= args.actor_warmup_updates:
-                    logp = F.log_softmax(actor(obs), dim=-1)
-                    q_det = q(obs).detach()
-                    pi_loss = (logp.exp() * (args.alpha * logp - q_det)).sum(2).mean()
+                    # AWAC: advantage-weighted BC on the real buffer actions.  The
+                    # actor never takes a gradient through Q on an invented action.
+                    with torch.no_grad():
+                        q_min = torch.min(q1(obs), q2(obs))
+                        probs = F.softmax(actor(obs).detach(), dim=-1)
+                        v = (probs * q_min).sum(dim=(1, 2))
+                        q_data = q_min.gather(2, act_b.unsqueeze(2)).squeeze(2).sum(1)
+                        advantage = q_data - v
+                        weight = torch.exp(((advantage - advantage.mean()) /
+                                            (advantage.std() + 1e-6)) * args.beta).clamp(max=20.0)
+                    logits = actor(obs)
+                    ce = sum(F.cross_entropy(logits[:, h, :], act_b[:, h], reduction="none")
+                             for h in range(H)) / H
+                    pi_loss = (weight * ce).mean()
                     if args.bc_weight:
                         bi = torch.randint(0, len(demo_obs_t), (min(128, len(demo_obs_t)),))
                         bc_logits = actor(demo_obs_t[bi].to(device))
-                        bc_ce = sum(F.cross_entropy(bc_logits[:, h, :], demo_act_t[bi, h].to(device),
-                                                   weight=bc_class[h].to(device)) for h in range(H)) / H
+                        bc_ce = sum(F.cross_entropy(bc_logits[:, h, :], demo_act_t[bi, h].to(device))
+                                    for h in range(H)) / H
                         pi_loss = pi_loss + args.bc_weight * bc_ce
-                    opt_a.zero_grad(); pi_loss.backward(); nn.utils.clip_grad_norm_(actor.parameters(), 10); opt_a.step()
+                    opt_a.zero_grad(); pi_loss.backward()
+                    nn.utils.clip_grad_norm_(actor.parameters(), 10); opt_a.step()
                 with torch.no_grad():
-                    for tp, sp in zip(q_target.parameters(), q.parameters()):
+                    for tp, sp in zip(q1_target.parameters(), q1.parameters()):
+                        tp.mul_(1 - args.tau).add_(sp, alpha=args.tau)
+                    for tp, sp in zip(q2_target.parameters(), q2.parameters()):
                         tp.mul_(1 - args.tau).add_(sp, alpha=args.tau)
                 updates += 1
 
@@ -407,14 +445,18 @@ def main() -> int:
                              demo.size, online.size, f"{q_val:.4f}", f"{pi_val:.4f}", outcome, f"{seconds:.2f}", f"{progress:.0f}"])
             log.flush()
             last_eval = updates
+            key = (1, -seconds) if outcome == 1 else (0, progress)
+            if best_key is None or key > best_key:
+                best_key = key
+                torch.save({"actor": actor.state_dict(), "q1": q1.state_dict(), "q2": q2.state_dict(),
+                            "obs_mean": mean, "obs_var": var, "args": vars(args), "updates": updates},
+                           args.out / "best.pt")
         if updates % 100 < args.updates_per_iter:
             print(f"updates={updates} env_steps={env_steps} fps={fps:.0f} online={online.size} "
                   f"q={q_val:.4f} pi={pi_val:.4f} reward={episode_reward.mean():.2f}", flush=True)
-        torch.save({"actor": actor.state_dict(), "q": q.state_dict(), "obs_mean": mean, "obs_var": var, "args": vars(args), "updates": updates},
+        torch.save({"actor": actor.state_dict(), "q1": q1.state_dict(), "q2": q2.state_dict(),
+                    "obs_mean": mean, "obs_var": var, "args": vars(args), "updates": updates},
                    args.out / "last.pt")
-
-    torch.save({"actor": actor.state_dict(), "q": q.state_dict(), "obs_mean": mean, "obs_var": var, "args": vars(args), "updates": updates},
-               args.out / "best.pt")
     for env in envs:
         env.close()
     log.close()

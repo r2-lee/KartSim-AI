@@ -97,3 +97,25 @@
 4. **CPU SAC 慢**：160 envs fps 1.0–2.5k env steps/s；2c 201 GPU learner 未实现。
 
 所有 2a 训练已停止；代码留在 `train_offpolicy.py`，未继续跑。
+
+## 2a-fix（2026-12-09）：三个实现 bug 与修复
+
+之前的 2a 结果**作废**，因为：
+
+1. **块主序解析**：env-server 写 `[next_obs 全 N][final_obs 全 N][tail 全 N]`，trainer 按
+   `(N, 310)` 行主序读；`n=1` 恰好重合，`n>1` 时 online 数据错位，`done` 溢出。
+   修复并按 `final_obs` 构造 done 的 replay `next_stack`。
+2. **BC 反频率权重**：`1/(counts+1)` 把稀有 tap/re-press 放大 2000+ 倍；改为无权重 CE。
+3. **Demo/Online 奖励不一致**：demo 用 `delta/10+10`，online 用 env 原生 reward+10；改为两边都用
+   `data["reward"]` / env 原生 reward，只加 `done==1` 的 +50 完赛奖。
+4. **done=2 截断**：Q 目标 `1-done` 变 `-1`，改为 `terminal=(done==1)` + clamp `[-100,100]`。
+5. **SAC → Twin-Q + AWAC**：actor 只对 buffer 真实动作做 advantage-weighted CE；actor lr 5e-5（或 1e-5），
+   Q lr 3e-4。
+
+修复后 smoke：
+
+- actor lr 5e-5 / BC 2 / warmup 100：eval 104=296 m，200=641 m，304=418 m；q≈0.08。
+- actor lr 1e-5 / BC 10 / warmup 200：eval 104/200=518 m，304=516 m，400=299 m，504=324 m；q≈0.04–0.09。
+
+Q 不再爆炸，BC 能在 warmup 和短时间解冻后守住 518 m，但还没有稳定提升/完赛。下一步：n-step 10–16、
+更强 BC/更长 warmup、2b 几何观测+4 帧几何 BC、2c 201 GPU。
