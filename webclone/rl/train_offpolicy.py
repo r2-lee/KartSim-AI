@@ -149,6 +149,16 @@ class Replay:
             self.index = (self.index + 1) % self.capacity
             self.size = min(self.size + 1, self.capacity)
 
+    def add_one(self, obs, action, reward, next_obs, done):
+        j = self.index
+        self.obs[j] = obs
+        self.next[j] = next_obs
+        self.actions[j] = action
+        self.rewards[j] = reward
+        self.done[j] = done
+        self.index = (self.index + 1) % self.capacity
+        self.size = min(self.size + 1, self.capacity)
+
     def sample(self, batch: int, generator: np.random.Generator):
         index = generator.integers(0, self.size, size=batch)
         return (self.obs[index], self.actions[index], self.rewards[index],
@@ -176,7 +186,7 @@ class QNet(nn.Module):
 
 
 def demo_transitions(path: Path, frame_stack: int, line_obs: bool, gamma: float,
-                     mean: np.ndarray, var: np.ndarray):
+                     mean: np.ndarray, var: np.ndarray, n_step: int = 10):
     data = np.load(path)
     obs = data["obs"].astype(np.float32)
     states = data["states"].astype(np.uint8)
@@ -196,7 +206,21 @@ def demo_transitions(path: Path, frame_stack: int, line_obs: bool, gamma: float,
                         if shift else obs)
     stacks = frames.reshape(n, frame_stack * OBS_DIM)
     next_stacks = np.concatenate([stacks[1:], stacks[-1:]], axis=0)
-    return stacks, states, rewards, next_stacks, done
+    if n_step <= 1:
+        return stacks, states, rewards, next_stacks, done
+    ns_rewards = np.zeros(n, dtype=np.float32)
+    ns_next = np.zeros_like(next_stacks)
+    ns_done = np.zeros(n, dtype=np.uint8)
+    for t in range(n):
+        horizon = min(n_step, n - t)
+        end = t + horizon - 1
+        window_done = np.nonzero(done[t:t + horizon])[0]
+        if len(window_done):
+            end = t + int(window_done[0])
+        ns_rewards[t] = sum((gamma ** k) * float(rewards[t + k]) for k in range(end - t + 1))
+        ns_next[t] = stacks[end] if done[end] else stacks[min(end + 1, n - 1)]
+        ns_done[t] = done[end]
+    return stacks, states, ns_rewards, ns_next, ns_done
 
 
 def act(actor: Actor, obs: torch.Tensor, generator: torch.Generator, deterministic: bool):
@@ -248,6 +272,7 @@ def main() -> int:
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--gamma", type=float, default=0.997)
+    ap.add_argument("--n-step", type=int, default=10)
     ap.add_argument("--alpha", type=float, default=0.01)
     ap.add_argument("--actor-lr", type=float, default=5e-5)
     ap.add_argument("--q-lr", type=float, default=3e-4)
@@ -327,7 +352,7 @@ def main() -> int:
 
     demo = Replay(len(demo_raw), stack_dim)
     d_obs, d_act, d_rew, d_next, d_done = demo_transitions(
-        args.demo, args.frame_stack, args.line_obs, args.gamma, mean, var)
+        args.demo, args.frame_stack, args.line_obs, args.gamma, mean, var, args.n_step)
     demo_obs_t = torch.from_numpy(d_obs).float()
     demo_act_t = torch.from_numpy(d_act).long()
     bc_class = None
@@ -341,6 +366,7 @@ def main() -> int:
     frames = [FrameStack(args.envs, args.frame_stack) for _ in envs]
     for env, frame in zip(envs, frames):
         frame.reset(norm(env.reset()))
+    pending = [deque(maxlen=args.n_step) for _ in range(len(envs) * args.envs)]
 
     args.out.mkdir(parents=True, exist_ok=True)
     log_path = args.out / "progress.csv"
@@ -370,7 +396,22 @@ def main() -> int:
                 reward = reward.astype(np.float64).copy()
                 reward[(done == 1) & (outcome == 1)] += 50.0
                 next_stack = frame.advance(next_obs, final_obs, done)
-                online.add(stacks[offset:offset + args.envs], states[offset:offset + args.envs], reward, next_stack, done)
+                for i in range(args.envs):
+                    idx = offset + i
+                    pending[idx].append((stacks[idx].copy(), states[idx].copy(), float(reward[i]),
+                                         next_stack[i].copy(), int(done[i])))
+                    queue = pending[idx]
+                    if done[i] > 0:
+                        last = queue[-1]
+                        for j in range(len(queue)):
+                            ret = sum((args.gamma ** k) * queue[j + k][2] for k in range(len(queue) - j))
+                            online.add_one(queue[j][0], queue[j][1], ret, last[3], last[4])
+                        queue.clear()
+                    elif len(queue) >= args.n_step:
+                        first = queue[0]
+                        ret = sum((args.gamma ** k) * queue[k][2] for k in range(args.n_step))
+                        online.add_one(first[0], first[1], ret, next_stack[i], 0)
+                        queue.popleft()
                 episode_reward[offset:offset + args.envs] += reward
                 offset += args.envs
             env_steps += len(envs) * args.envs
