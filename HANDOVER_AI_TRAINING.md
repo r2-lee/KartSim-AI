@@ -49,8 +49,10 @@
   第二段 `ppo-geom-speed2` 已从 100.256 s best 启动（新 100.256 s ghost、bc_weight 0、lr 3e-5）。见 A.16。
 - **ppo-geom-speed2 / target97（2026-12-10）**：speed2 追 100.256 ghost，2 h / 500 轮停在
   **100.3–102.4 s 平台**，best **99.888 s**（round 420，首次 sub-100）；entropy 0.87–1.01 不降，
-  ghost 只比策略快 0.37 s，pace 梯度饱和。已停 speed2，用 100.256 ghost 压出 **97.000 s 虚拟目标**，
-  从 99.888 s best 启动 `ppo-geom-target97`（bc_weight 0、lr 3e-5、6 h）。见 A.16。
+  ghost 只比策略快 0.37 s，pace 梯度饱和。改用 **97.000 s 虚拟目标**从 99.888 s best 启动
+  `ppo-geom-target97`，2.23 h / 560 轮仍只在 **99.824–102.0 s**，best **99.824 s**（round 400），
+  entropy 反而升到 1.10；**97 s 目标没有转化为提速**，已停止。判断：策略在 ~100 s 附近有行为/局部上限，
+  不只是 ghost 梯度问题；下一步试 entropy 0.0002 + 时间惩罚 / wall-speed / 当前最快轨迹 RSI。见 A.16。
 - **2b 续二（2026-12-09）**：又修了 CQL 全 batch（改为只算 demo）和 AWAC 减均值（改为严格 advantage>0），
   并加 Q-filtered BC 体检。结果：Q-filtered BC 最好只到 775.3 m（λ=0.05），λ=0.2/0.5 反而掉到 287/227 m；
   用干净 critic（demo-only CQL，Q(expert)+1.42 / Q(random)−14.93）解冻 actor，仍在 1k 内从 773.5 掉到 285 m。
@@ -674,6 +676,11 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
   （progress/line 不变，时间轴压到 97 s），从 `runs/ppo-geom-speed2/best.pt`（99.888 s）启动
   `ppo-geom-target97`：`--ksv-time-reward 100`、`bc_weight 0`、`lr 3e-5`、official 0.8、
   RSI 0.2、6 h；日志 `selfdrive/ppo-geom-target97.log`。
+- target97 结果：2.23 h / 560 轮，best **99.824 s**（round 400），560 轮 100.11 s；
+  大部分 eval 100.1–102.0 s；entropy 从 0.86 升到 **1.10**，stalled 0、训练 260+ km/h。
+- **97 s 目标没有转化为提速**（只快 0.064 s），已停止。判断：策略在 ~100 s 附近存在行为/局部上限，
+  不是 ghost 梯度问题。下一步候选：`--entropy 0.0002` + 极小时间惩罚、`--wall-speed-penalty 0.3`、
+  RSI 换成当前最快轨迹；或接受 99.824 s 作为当前里程碑。
 
 ### A.8 快速命令
 

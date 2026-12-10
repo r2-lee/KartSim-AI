@@ -275,3 +275,10 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
 - 原因：ghost 只比策略快 0.37 s，pace 梯度饱和。已停。
 - 用 `league.build_target` 把 100.256 ghost 压成 **97.000 s 虚拟目标**，从 99.888 s best 启动
   `ppo-geom-target97`（bc_weight 0、lr 3e-5、official 0.8、RSI 0.2、6 h）。
+
+### target97（2026-12-10，停止）
+
+- 从 99.888 s best 追 97 s 虚拟目标（100.256 ghost 时间轴压缩），2.23 h / 560 轮。
+- best **99.824 s**（round 400），560 轮 100.11 s；大部分 eval 100.1–102.0 s；entropy 0.86 → 1.10。
+- 97 s 目标没有转化为提速（只快 0.064 s），已停止。判断为 ~100 s 行为/局部上限，不是 ghost 梯度问题。
+- 下一步候选：entropy 0.0002 + 时间惩罚、wall-speed penalty、当前最快轨迹 RSI，或接受 99.824 s 里程碑。
