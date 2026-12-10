@@ -244,3 +244,10 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
 - 从 best.pt `--resume` 启动 6 h：RSI 0.2、official 0.8（约 64% full-start + 16% RSI + 20% practice）、
   freeze 0、BC CE 0.4/4 h、KL 0；日志 `selfdrive/ppo-geom-4b.log`。
 - 修复 608 checkpoint 的 resume 检查（接受 `152 * frame_stack`）。
+
+### 6 h 速度阶段停止（2026-12-10）
+
+- 按用户要求停止（影响其他实验）：round 360 / 0.25 h。
+- 期间 round 340 = noProgress 153.15 s（6855 m）、round 360 = finished 151.41 s；
+  best 仍是验证阶段的 **142.576 s**，6 h 阶段没有超过它。
+- 202 上本轮 train.py / env-server 已全部退出。
