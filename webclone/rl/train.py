@@ -485,11 +485,12 @@ def frame_stack_weights(weights, k, env_dim):
         updated["obs_var"] = var.repeat(k)
     elif len(mean) != env_dim * k:
         raise ValueError(f"cannot tile {len(mean)} observation statistics to {env_dim * k}")
-    actor = weights["actor.0.weight"]
+    actor_key = "actor.0.weight" if "actor.0.weight" in weights else "actor.inp.weight"
+    actor = weights[actor_key]
     if actor.shape[1] == env_dim and k > 1:
         padded = actor.new_zeros((actor.shape[0], env_dim * k))
         padded[:, -env_dim:] = actor
-        updated["actor.0.weight"] = padded
+        updated[actor_key] = padded
     elif actor.shape[1] != env_dim * k:
         raise ValueError(f"cannot load actor input {actor.shape[1]} as {env_dim * k}")
     return updated
@@ -589,23 +590,61 @@ def mlp(inp, hidden, out, out_gain):
     return nn.Sequential(*layers, head)
 
 
+class SimBaBlock(nn.Module):
+    """Pre-LN residual block: LN -> Linear(2h) -> SiLU -> Linear(h) + x."""
+
+    def __init__(self, hidden):
+        super().__init__()
+        self.norm = nn.LayerNorm(hidden)
+        self.fc1 = nn.Linear(hidden, hidden * 2)
+        self.fc2 = nn.Linear(hidden * 2, hidden)
+
+    def forward(self, x):
+        h = self.fc1(self.norm(x))
+        return x + self.fc2(torch.nn.functional.silu(h))
+
+
+class SimBaMLP(nn.Module):
+    def __init__(self, inp, hidden, out, blocks, out_gain):
+        super().__init__()
+        self.inp = nn.Linear(inp, hidden)
+        self.norm = nn.LayerNorm(hidden)
+        self.blocks = nn.Sequential(*[SimBaBlock(hidden) for _ in range(blocks)])
+        self.out = nn.Linear(hidden, out)
+        nn.init.orthogonal_(self.inp.weight, 2 ** 0.5)
+        nn.init.zeros_(self.inp.bias)
+        nn.init.orthogonal_(self.out.weight, out_gain)
+        nn.init.zeros_(self.out.bias)
+
+    def forward(self, x):
+        return self.out(self.blocks(self.norm(self.inp(x))))
+
+
 class Policy(nn.Module):
-    def __init__(self, obs_dim, hidden=256, heads=None, reverse_start=False):
+    def __init__(self, obs_dim, hidden=256, heads=None, reverse_start=False,
+                 arch="mlp", simba_blocks=3):
         super().__init__()
         self.heads = list(HEADS if heads is None else heads)
-        self.actor = mlp(obs_dim, hidden, sum(self.heads), 0.01)
-        self.critic = mlp(obs_dim, hidden, 1, 1.0)
+        self.arch = arch
+        if arch == "simba":
+            self.actor = SimBaMLP(obs_dim, hidden, sum(self.heads), simba_blocks, 0.01)
+            self.critic = SimBaMLP(obs_dim, hidden, 1, simba_blocks, 1.0)
+            actor_head = self.actor.out
+        else:
+            self.actor = mlp(obs_dim, hidden, sum(self.heads), 0.01)
+            self.critic = mlp(obs_dim, hidden, 1, 1.0)
+            actor_head = self.actor[-1]
         # Start out mostly holding forward, rarely drifting or boosting: a kart that never moves learns nothing.
         with torch.no_grad():
             if len(self.heads) == 7:
                 # Held+Pulse: zeros are overridden by a BC --init; a new run starts neutral.
-                self.actor[-1].bias.zero_()
+                actor_head.bias.zero_()
             else:
                 steer_bias = [0, 0, 0] + ([-4.6] if self.heads[0] == 4 else [])
                 # New reverse-specialist runs must discover the kart's unusually fast
                 # backward drive before PPO collapses onto the usual forward action.
                 accel_bias = [-0.5, -1.0, 1.5] if reverse_start else [0, 1.5, -0.5]
-                self.actor[-1].bias.copy_(torch.tensor(steer_bias + accel_bias + [0.75, -0.75, 0.5, -0.5, 0.75, -0.75]))
+                actor_head.bias.copy_(torch.tensor(steer_bias + accel_bias + [0.75, -0.75, 0.5, -0.5, 0.75, -0.75]))
         self.register_buffer("obs_mean", torch.zeros(obs_dim))
         self.register_buffer("obs_var", torch.ones(obs_dim))
         self.register_buffer("obs_count", torch.tensor(1e-4))
@@ -851,6 +890,12 @@ def main():
                     help="GAE lambda per decision (default 0.95 at --repeat 2, scaled to the same horizon in seconds)")
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--entropy", type=float, default=0.01)
+    ap.add_argument("--entropy-penalty", type=float, default=0.0,
+                    help="positive coefficient added to the loss to push policy entropy down")
+    ap.add_argument("--arch", choices=("mlp", "simba"), default="mlp",
+                    help="policy network: original 2x Tanh MLP or SimBa residual blocks")
+    ap.add_argument("--hidden", type=int, default=256)
+    ap.add_argument("--simba-blocks", type=int, default=3)
     ap.add_argument("--finish-bonus", type=float, default=0.0,
                     help="reward added once when a race finishes (0 = off; 500 matches the shipped checkpoint bonus)")
     ap.add_argument("--reverse-start", action="store_true",
@@ -879,6 +924,12 @@ def main():
                     help="initial weight of the BC CE loss (linearly decays to 0)")
     ap.add_argument("--bc-decay-hours", type=float, default=4.0,
                     help="hours over which --bc-weight decays to 0 (0 keeps it constant)")
+    ap.add_argument("--elite-data", default="",
+                    help="SIL elite npz (608 obs / states) mixed into the actor CE")
+    ap.add_argument("--elite-weight", type=float, default=0.0,
+                    help="initial weight of the SIL elite CE")
+    ap.add_argument("--elite-decay-hours", type=float, default=0.0,
+                    help="hours over which --elite-weight decays to 0 (0 keeps it constant)")
     ap.add_argument("--freeze-actor-rounds", type=int, default=0,
                     help="with --bc-data: update only the critic for this many rounds, keeping the BC actor intact")
     ap.add_argument("--geom-obs", action="store_true",
@@ -1214,7 +1265,9 @@ def main():
 
     eval_env = make_eval_env()
     input_dim = eval_env.obs_dim * FRAME_STACK
-    policy = Policy(input_dim, heads=heads, reverse_start=args.reverse_start and checkpoint is None).to(device)
+    policy = Policy(input_dim, hidden=args.hidden, heads=heads,
+                    reverse_start=args.reverse_start and checkpoint is None,
+                    arch=args.arch, simba_blocks=args.simba_blocks).to(device)
     if weights is not None:
         if FRAME_STACK > 1:
             weights = frame_stack_weights(weights, FRAME_STACK, eval_env.obs_dim)
@@ -1241,6 +1294,17 @@ def main():
         bc_schedule["weight"] = args.bc_weight
         print(f"BC CE data: {len(bc_obs)} samples, unweighted, weight {args.bc_weight:g} -> 0 in "
               f"{args.bc_decay_hours:g} h", flush=True)
+
+    elite_obs = elite_states = None
+    elite_schedule = {"weight": 0.0}
+    if args.elite_data:
+        data = np.load(args.elite_data)
+        elite_obs = torch.from_numpy(data["obs"].astype(np.float32))
+        elite_states = torch.from_numpy(data["states"].astype(np.int64))
+        if elite_obs.shape[1] != input_dim or elite_states.shape[1] != len(heads):
+            ap.error(f"elite data shape mismatch: obs={tuple(elite_obs.shape)} states={tuple(elite_states.shape)}")
+        elite_schedule["weight"] = args.elite_weight
+        print(f"SIL elite data: {len(elite_obs)} samples, weight {args.elite_weight:g}", flush=True)
 
     if args.race:
         if inference_threads != torch_threads:
@@ -1425,7 +1489,8 @@ def main():
                 ratio = (logp - flat_logp[idx]).exp()
                 pi_loss = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a).mean()
                 v_loss = 0.5 * (value - flat_ret[idx]).pow(2).mean()
-                loss = pi_loss + 0.5 * v_loss - args.entropy * entropy.mean()
+                loss = (pi_loss + 0.5 * v_loss - args.entropy * entropy.mean()
+                        + args.entropy_penalty * entropy.mean())
                 if bc_schedule["freeze_actor"]:
                     loss = 0.5 * v_loss
                 elif bc_obs is not None and bc_schedule["weight"] > 0:
@@ -1436,6 +1501,15 @@ def main():
                     bc_ce = sum(F.cross_entropy(parts[h], bc_y[:, h])
                                 for h in range(len(heads))) / len(heads)
                     loss = loss + bc_schedule["weight"] * bc_ce
+                if elite_obs is not None and elite_schedule["weight"] > 0 \
+                        and not bc_schedule["freeze_actor"]:
+                    elite_index = torch.randint(0, len(elite_obs), (min(128, len(elite_obs)),))
+                    elite_x = policy.norm(elite_obs[elite_index].to(device))
+                    elite_y = elite_states[elite_index].to(device)
+                    elite_parts = policy.actor(elite_x).split(heads, dim=-1)
+                    elite_ce = sum(F.cross_entropy(elite_parts[h], elite_y[:, h])
+                                   for h in range(len(heads))) / len(heads)
+                    loss = loss + elite_schedule["weight"] * elite_ce
                 if bc_ref is not None and bc_schedule["kl"] > 0 and not bc_schedule["freeze_actor"]:
                     anchor_x = policy.norm(flat_obs[idx])
                     with torch.no_grad():
@@ -1640,6 +1714,9 @@ def main():
         if bc_obs is not None:
             bc_schedule["weight"] = (args.bc_weight if args.bc_decay_hours <= 0 else
                                      max(0.0, args.bc_weight * (1 - hours / args.bc_decay_hours)))
+        if elite_obs is not None:
+            elite_schedule["weight"] = (args.elite_weight if args.elite_decay_hours <= 0 else
+                                        max(0.0, args.elite_weight * (1 - hours / args.elite_decay_hours)))
         if bc_ref is not None:
             bc_schedule["kl"] = (args.bc_kl if args.bc_kl_decay_hours <= 0 else
                                  max(0.0, args.bc_kl * (1 - hours / args.bc_kl_decay_hours)))

@@ -59,8 +59,13 @@
   但**全圈验证 0 个候选**超过 99.808 s。单键 state 平移扰动太窄；下一步做边沿级 ±1..5 拍 +
   双喷/EX 窗口，或转 SimBa。脚本 `polish_trace.py`、`pb_polish.py`、`pb_polish_v1.py`。见 A.16。
   v1 已改成**闭环后缀接管**（扇区后由 close1 best.pt 根据实时 obs 跑到终点）+ drift 联动 left/right +
-  无回绕平移；base 99.808 s 精确复现，4 个高收益扇区 × top2 候选仍然 **0 提升**
-  （drift −1 100.544 s、drift −3 99.856 s，其余多为 no-op 99.808 s）。
+  无回绕平移；base 99.808 s 精确复现，短名单 0 提升；完整 50 扇区只有 3 个候选全圈更快，
+  最好 sector 5640 `drift -1` = **99.680 s（−128 ms）**，其余 99.776/99.792，收益仅 0.1 s 量级。
+- **SimBa 落地（2026-12-11）**：`train.py` 新增 `--arch simba`（512 宽 × 3 个 Pre-LN/SiLU 残差块）、
+  `--entropy-penalty`、SIL elite CE；`distill_simba.py` 把 99.808 s MLP 教师蒸馏成 SimBa。
+  v4 在教师 trace 上 **0 mismatch**，Round 0 **99.81 s / 0 碰撞**。纯时间 SimBa 训练
+  `ppo-simba-pure1b` 已启动（无 KSV，time penalty 0.02、wall-speed 0.3、finish 500、
+  RSI 教师轨迹 0.15、entropy penalty）；12 线程 1.3–2.9k fps，update 57–78%。见 A.17。
 - **2b 续二（2026-12-09）**：又修了 CQL 全 batch（改为只算 demo）和 AWAC 减均值（改为严格 advantage>0），
   并加 Q-filtered BC 体检。结果：Q-filtered BC 最好只到 775.3 m（λ=0.05），λ=0.2/0.5 反而掉到 287/227 m；
   用干净 critic（demo-only CQL，Q(expert)+1.42 / Q(random)−14.93）解冻 actor，仍在 1k 内从 773.5 掉到 285 m。
@@ -721,6 +726,42 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
   - **0 个候选超过 baseline**。
 - 结论：闭环后缀修正了 v0 的相位错误，但“单键整段平移”的扰动空间仍然太窄/大量 no-op；
   下一步应做**边沿级 ±1..5 拍 + 双喷/EX 触发窗口**，若仍无全圈收益再转 SimBa。
+
+### A.17 SimBa 网络与纯时间训练（2026-12-11）
+
+**实现**
+
+- `train.py`：
+  - 新增 `SimBaBlock`（Pre-LN → Linear(2h) → SiLU → Linear(h) + residual）和 `SimBaMLP`；
+  - `--arch simba --hidden 512 --simba-blocks 3`；Actor/Critic 各自独立 SimBa 主干；
+  - `--entropy-penalty`：正向系数加到 loss 上，主动把 entropy 往下压（原来的 `--entropy` 只是调小探索奖励）；
+  - `--elite-data / --elite-weight / --elite-decay-hours`：SIL 精英 CE 接口（608 obs + states）；
+  - `frame_stack_weights` 支持 SimBa 的 `actor.inp.weight`。
+- `distill_simba.py`：教师 `close1/best.pt`（99.808 s MLP）+ trace `close1-99808.npz`；
+  KL + hard CE 对齐教师 argmax + value MSE；按 trace mismatch 数保存。
+
+**蒸馏迭代**
+
+| 版本 | 关键设置 | trace 逐头 argmax / mismatch | Round 0 |
+|---|---|---|---|
+| v1 | KL + demo CE, 30 epochs | 0.87–0.998 | 628 m，111 碰撞 |
+| v2 | hard CE + KL, trace-only, 100 epochs | 0.996–1.0，48 ticks | 838 m |
+| v3 | hard CE 5 + KL 0.1, 300 epochs | 接近 1.0，**2 ticks**（61/69） | 577 m |
+| **v4** | 从 v3 微调，hard CE 20 / KL 0 | **0 mismatch** | **99.81 s，0 碰撞** |
+
+- 关键：逐头 argmax 0.996 仍然在 tick 61/69 分叉；必须把 mismatch 压到 0，Round 0 才精确复现。
+- 采样动作仍然脆弱（sample 808–2772 m），需要 PPO 继续训练。
+
+**纯时间 SimBa 训练（ppo-simba-pure1b）**
+
+- 从 v4 `--init`，`--arch simba --hidden 512 --simba-blocks 3`；
+- 无 KSV/ghost：`KART_TIME_PENALTY=0.02`、`--wall-speed-penalty 0.3`、`--finish-bonus 500`；
+- `--official 0.85`、RSI 0.15（教师 99.808 轨迹 `close1-99808.u16`）、BC CE 0.1/2 h；
+- `--entropy 0.00005`、`--entropy-penalty 0.0005`、`--lr 3e-5`、EMA 0.05；
+- 160 envs、6 h、eval 20。
+- CPU 测量：4 线程只有 688 fps（update 88%）；`--torch-threads 12 --inference-threads 4` 后
+  1.3–2.9k fps（update 57–78%），仍然 update-bound。前几轮 entropy 0.08–0.32、速度 188 km/h。
+- 如果 6 h 内 update 仍是瓶颈，按计划把 learner 放到 201 GPU（202 只跑 env-server）。
 
 ### A.8 快速命令
 
