@@ -282,3 +282,11 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
 - best **99.824 s**（round 400），560 轮 100.11 s；大部分 eval 100.1–102.0 s；entropy 0.86 → 1.10。
 - 97 s 目标没有转化为提速（只快 0.064 s），已停止。判断为 ~100 s 行为/局部上限，不是 ghost 梯度问题。
 - 下一步候选：entropy 0.0002 + 时间惩罚、wall-speed penalty、当前最快轨迹 RSI，或接受 99.824 s 里程碑。
+
+### close1 / pb_polish v0（2026-12-10）
+
+- close1（entropy 0.0001、time penalty 0.03、wall-speed 0.3、lr 1.5e-5、official 1.0）best **99.808 s**。
+- `polish_trace.py` 导出 6238 ticks / 99.808 s 确定性轨迹；`pb_polish.py` v0 扫 50 扇区 ×
+  24 个单键 state 平移候选，局部最大 sector 2400 drift −4 +13.8 m、sector 480 drift +3 +4.9 m。
+- 全圈验证 baseline 99.808 s，**0 个候选全圈更快**；单键 state 扰动太窄。
+- 下一步 v1：边沿级 ±1..5 拍 + 双喷/EX 窗口，或转 SimBa。

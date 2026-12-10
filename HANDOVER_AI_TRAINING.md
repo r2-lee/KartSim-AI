@@ -53,6 +53,11 @@
   `ppo-geom-target97`，2.23 h / 560 轮仍只在 **99.824–102.0 s**，best **99.824 s**（round 400），
   entropy 反而升到 1.10；**97 s 目标没有转化为提速**，已停止。判断：策略在 ~100 s 附近有行为/局部上限，
   不只是 ghost 梯度问题；下一步试 entropy 0.0002 + 时间惩罚 / wall-speed / 当前最快轨迹 RSI。见 A.16。
+- **close1 / pb_polish v0（2026-12-10）**：close1（entropy 0.0001、time penalty 0.03、wall-speed 0.3、
+  lr 1.5e-5、official 1.0）best **99.808 s**。导出 6238 tick 确定性轨迹，pb_polish v0 扫 50 个扇区 ×
+  24 个单键 state 平移候选；局部最大 sector 2400 drift −4 拍 **+13.8 m**、sector 480 drift +3 **+4.9 m**，
+  但**全圈验证 0 个候选**超过 99.808 s。单键 state 平移扰动太窄；下一步做边沿级 ±1..5 拍 +
+  双喷/EX 窗口，或转 SimBa。脚本 `polish_trace.py`、`pb_polish.py`。见 A.16。
 - **2b 续二（2026-12-09）**：又修了 CQL 全 batch（改为只算 demo）和 AWAC 减均值（改为严格 advantage>0），
   并加 Q-filtered BC 体检。结果：Q-filtered BC 最好只到 775.3 m（λ=0.05），λ=0.2/0.5 反而掉到 287/227 m；
   用干净 critic（demo-only CQL，Q(expert)+1.42 / Q(random)−14.93）解冻 actor，仍在 1k 内从 773.5 掉到 285 m。
@@ -681,6 +686,23 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
 - **97 s 目标没有转化为提速**（只快 0.064 s），已停止。判断：策略在 ~100 s 附近存在行为/局部上限，
   不是 ghost 梯度问题。下一步候选：`--entropy 0.0002` + 极小时间惩罚、`--wall-speed-penalty 0.3`、
   RSI 换成当前最快轨迹；或接受 99.824 s 作为当前里程碑。
+
+**close1 / pb_polish v0（2026-12-10）**
+
+- close1 从 99.824 s best 启动：entropy 0.0001、`KART_TIME_PENALTY=0.03`、wall-speed 0.3、
+  lr 1.5e-5、official 1.0、99.824 ghost + ksv-time 40。round 20/40/60/80/100/120 =
+  100.05/100.16/100.53/99.89/100.32/**99.81 s（best 99.808）**；0.44 h 停止。
+- `polish_trace.py` 从 close1 best.pt 导出确定性轨迹：**6238 ticks、99.808 s、7422 m**；
+  文件 `selfdrive/polish/close1-99808.npz` + `.u16`。
+- `pb_polish.py` v0：150 tick 扇区、30 overlap、尾 120；对 drift/boost/exceed 的单键 state 序列
+  做 ±1..4 拍平移；50 个扇区 × 24 候选，局部收益：
+  - sector 2400 `drift -4`：**+13.8 m** 出口进度；
+  - sector 480 `drift +3`：+4.9 m；sector 360 `drift -2`：+3.7 m；
+  - sector 3240 `drift -4`：+3.2 m；其余 ≤1.7 m。
+- **全圈验证**：baseline 99.808 s（精确复现），所有局部最优候选跑完整 2 圈后
+  **0 个超过 99.808 s**（`RESULT pb_polish no candidate improved the full race`）。
+- 结论：单键 state 平移的 v0 扰动空间太窄，局部出口收益会在后续赛段被抵消。
+  下一步 v1：边沿级 ±1..5 拍 + 双喷/EX 触发窗口 + 扇区衔接验证；若仍无全圈收益，再转 SimBa。
 
 ### A.8 快速命令
 
