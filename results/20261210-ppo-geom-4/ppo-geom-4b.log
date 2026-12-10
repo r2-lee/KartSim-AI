@@ -1,0 +1,114 @@
+BC CE data: 24090 samples, unweighted, weight 0.4 -> 0 in 4 h
+resumed from best.pt at 24576000 decisions, best=142.5760040283203
+EMA eval actor: tau=0.05
+map=village_R01 track=village_R01-track.1s lapLength=3711 m envs=160 obsDim=608 device=cpu decision=16 ms race=个人 · 国服 · 标准 actions=96 heads=[4, 4, 4, 4, 4, 4, 4] threads=4 inferenceThreads=4 pipeline=2 remoteWorkers=0
+round  301 decisions= 24.66M fps=  6074 speed=138.2 km/h episode=  202 m fell=0.00 stalled=0.20 entropy=1.27 kl=0.0024 | sim=17% update=61%
+round  302 decisions= 24.74M fps=  5794 speed=175.0 km/h episode=  645 m fell=0.00 stalled=0.00 entropy=1.24 kl=0.0019 | sim=19% update=61%
+round  303 decisions= 24.82M fps=  5507 speed=215.4 km/h episode= 1137 m fell=0.00 stalled=0.04 entropy=1.24 kl=0.0021 | sim=21% update=59%
+round  304 decisions= 24.90M fps=  5828 speed=190.0 km/h episode= 1684 m fell=0.00 stalled=0.00 entropy=1.37 kl=0.0023 | sim=19% update=60%
+round  305 decisions= 24.99M fps=  6117 speed=201.0 km/h episode= 1041 m fell=0.00 stalled=0.00 entropy=1.51 kl=0.0026 | sim=17% update=62%
+round  306 decisions= 25.07M fps=  6095 speed=188.4 km/h episode= 2328 m fell=0.00 stalled=1.00 entropy=1.38 kl=0.0024 | sim=16% update=62%
+round  307 decisions= 25.15M fps=  5626 speed=208.6 km/h episode= 1175 m fell=0.00 stalled=0.00 entropy=1.50 kl=0.0024 | sim=19% update=60%
+round  308 decisions= 25.23M fps=  5893 speed=173.9 km/h episode= 2198 m fell=0.00 stalled=0.50 entropy=1.50 kl=0.0024 | sim=18% update=61%
+round  309 decisions= 25.31M fps=  5930 speed=190.1 km/h episode= 1775 m fell=0.00 stalled=0.20 entropy=1.25 kl=0.0019 | sim=20% update=59%
+round  310 decisions= 25.40M fps=  6005 speed=164.4 km/h episode= 1031 m fell=0.00 stalled=0.00 entropy=1.28 kl=0.0022 | sim=17% update=62%
+round  311 decisions= 25.48M fps=  5687 speed=196.5 km/h episode= 2957 m fell=0.00 stalled=0.50 entropy=1.32 kl=0.0020 | sim=15% update=64%
+round  312 decisions= 25.56M fps=  5433 speed=189.8 km/h episode= 3082 m fell=0.00 stalled=1.00 entropy=1.29 kl=0.0022 | sim=20% update=59%
+round  313 decisions= 25.64M fps=  6476 speed=189.3 km/h episode= 1683 m fell=0.00 stalled=0.00 entropy=1.27 kl=0.0024 | sim=17% update=61%
+round  314 decisions= 25.72M fps=  5888 speed=231.9 km/h episode= 1237 m fell=0.00 stalled=0.00 entropy=1.26 kl=0.0023 | sim=17% update=63%
+round  315 decisions= 25.80M fps=  6110 speed=216.6 km/h episode= 5539 m fell=0.00 stalled=0.00 entropy=1.36 kl=0.0021 | sim=18% update=60%
+round  316 decisions= 25.89M fps=  5264 speed=208.7 km/h episode= 7422 m fell=0.00 stalled=0.00 entropy=1.29 kl=0.0019 | sim=30% update=51%
+round  317 decisions= 25.97M fps=  5153 speed=199.0 km/h episode= 7119 m fell=0.00 stalled=0.00 entropy=1.28 kl=0.0019 | sim=29% update=54%
+round  318 decisions= 26.05M fps=  5358 speed=194.1 km/h episode= 5162 m fell=0.00 stalled=0.00 entropy=1.23 kl=0.0019 | sim=26% update=55%
+round  319 decisions= 26.13M fps=  5652 speed=205.9 km/h episode= 4248 m fell=0.00 stalled=0.00 entropy=1.32 kl=0.0020 | sim=24% update=57%
+EVAL round=320 starting
+RESULT shortcutEntries=none
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/ppo-geom-4/records/.pending-320.ksv (154.928 s)
+RESULT ghost outcome: finished
+EMA RACE round=320 hours=0.08 det=finished 154.18 s (7422 m)
+round  320 decisions= 26.21M fps=  5549 speed=198.6 km/h episode= 4096 m fell=0.00 stalled=0.00 entropy=1.32 kl=0.0024 | sim=26% update=54%
+RACE round=320 hours=0.08 det=finished 154.93 s (7422 m) median=154.93 s races=1 | best=142.5760040283203
+round  321 decisions= 26.30M fps=  5754 speed=198.8 km/h episode= 4661 m fell=0.00 stalled=0.00 entropy=1.37 kl=0.0023 | sim=23% update=56%
+round  322 decisions= 26.38M fps=  5440 speed=195.6 km/h episode= 3053 m fell=0.00 stalled=0.00 entropy=1.33 kl=0.0025 | sim=21% update=59%
+round  323 decisions= 26.46M fps=  5823 speed=207.2 km/h episode= 2890 m fell=0.00 stalled=0.00 entropy=1.39 kl=0.0025 | sim=23% update=56%
+round  324 decisions= 26.54M fps=  5996 speed=198.4 km/h episode= 3302 m fell=0.00 stalled=0.25 entropy=1.42 kl=0.0024 | sim=22% update=57%
+round  325 decisions= 26.62M fps=  6169 speed=198.4 km/h episode= 3049 m fell=0.00 stalled=0.10 entropy=1.34 kl=0.0023 | sim=22% update=56%
+round  326 decisions= 26.71M fps=  5972 speed=197.4 km/h episode= 4276 m fell=0.00 stalled=0.00 entropy=1.25 kl=0.0023 | sim=18% update=61%
+round  327 decisions= 26.79M fps=  5891 speed=205.4 km/h episode= 1095 m fell=0.00 stalled=0.00 entropy=1.31 kl=0.0023 | sim=19% update=59%
+round  328 decisions= 26.87M fps=  5905 speed=200.2 km/h episode= 3642 m fell=0.00 stalled=0.00 entropy=1.27 kl=0.0023 | sim=16% update=64%
+round  329 decisions= 26.95M fps=  6218 speed=  0.0 km/h episode=    0 m fell=0.00 stalled=0.00 entropy=1.30 kl=0.0023 | sim=20% update=59%
+round  330 decisions= 27.03M fps=  5890 speed=205.8 km/h episode= 4629 m fell=0.00 stalled=0.25 entropy=1.26 kl=0.0024 | sim=23% update=56%
+round  331 decisions= 27.12M fps=  6115 speed=214.5 km/h episode= 7054 m fell=0.00 stalled=0.11 entropy=1.31 kl=0.0021 | sim=18% update=60%
+round  332 decisions= 27.20M fps=  5331 speed=206.8 km/h episode= 6898 m fell=0.00 stalled=0.00 entropy=1.25 kl=0.0020 | sim=25% update=56%
+round  333 decisions= 27.28M fps=  5510 speed=203.6 km/h episode= 7200 m fell=0.00 stalled=0.00 entropy=1.30 kl=0.0023 | sim=24% update=57%
+round  334 decisions= 27.36M fps=  5893 speed=202.2 km/h episode= 6120 m fell=0.00 stalled=0.00 entropy=1.23 kl=0.0021 | sim=21% update=59%
+round  335 decisions= 27.44M fps=  5979 speed=203.7 km/h episode= 4653 m fell=0.00 stalled=0.06 entropy=1.27 kl=0.0021 | sim=22% update=57%
+round  336 decisions= 27.53M fps=  5636 speed=203.1 km/h episode= 6006 m fell=0.00 stalled=0.00 entropy=1.26 kl=0.0021 | sim=29% update=51%
+round  337 decisions= 27.61M fps=  5280 speed=203.2 km/h episode= 4530 m fell=0.00 stalled=0.00 entropy=1.29 kl=0.0020 | sim=28% update=53%
+round  338 decisions= 27.69M fps=  5632 speed=206.1 km/h episode= 3709 m fell=0.00 stalled=0.05 entropy=1.31 kl=0.0022 | sim=24% update=56%
+round  339 decisions= 27.77M fps=  5932 speed=204.8 km/h episode= 4017 m fell=0.00 stalled=0.00 entropy=1.33 kl=0.0022 | sim=18% update=61%
+EVAL round=340 starting
+RESULT shortcutEntries=none
+EMA RACE round=340 hours=0.16 det=finished 145.34 s (7422 m)
+round  340 decisions= 27.85M fps=  5785 speed=204.3 km/h episode= 4576 m fell=0.00 stalled=0.07 entropy=1.33 kl=0.0023 | sim=23% update=56%
+RACE round=340 hours=0.16 det=noProgress 153.15 s (6855 m) median=inf s races=1 | best=142.5760040283203
+round  341 decisions= 27.93M fps=  6157 speed=201.2 km/h episode= 3563 m fell=0.00 stalled=0.00 entropy=1.27 kl=0.0023 | sim=21% update=57%
+round  342 decisions= 28.02M fps=  6297 speed=199.6 km/h episode= 4285 m fell=0.00 stalled=0.10 entropy=1.26 kl=0.0021 | sim=19% update=59%
+round  343 decisions= 28.10M fps=  5572 speed=205.0 km/h episode= 1935 m fell=0.00 stalled=0.00 entropy=1.31 kl=0.0020 | sim=25% update=55%
+round  344 decisions= 28.18M fps=  6357 speed=199.4 km/h episode= 3447 m fell=0.00 stalled=0.00 entropy=1.27 kl=0.0024 | sim=17% update=59%
+round  345 decisions= 28.26M fps=  6161 speed=190.7 km/h episode= 2022 m fell=0.00 stalled=0.25 entropy=1.32 kl=0.0022 | sim=23% update=56%
+round  346 decisions= 28.34M fps=  5900 speed=213.0 km/h episode= 4901 m fell=0.00 stalled=0.00 entropy=1.24 kl=0.0021 | sim=21% update=58%
+round  347 decisions= 28.43M fps=  6047 speed=202.6 km/h episode= 5784 m fell=0.00 stalled=0.17 entropy=1.35 kl=0.0022 | sim=19% update=60%
+round  348 decisions= 28.51M fps=  4841 speed=206.8 km/h episode= 6247 m fell=0.00 stalled=0.04 entropy=1.24 kl=0.0023 | sim=28% update=53%
+round  349 decisions= 28.59M fps=  5619 speed=207.4 km/h episode= 6893 m fell=0.00 stalled=0.05 entropy=1.25 kl=0.0022 | sim=19% update=59%
+round  350 decisions= 28.67M fps=  6283 speed=202.6 km/h episode= 4542 m fell=0.00 stalled=0.00 entropy=1.25 kl=0.0022 | sim=21% update=58%
+round  351 decisions= 28.75M fps=  5937 speed=208.5 km/h episode= 6460 m fell=0.00 stalled=0.05 entropy=1.24 kl=0.0017 | sim=19% update=60%
+round  352 decisions= 28.84M fps=  5465 speed=207.3 km/h episode= 5661 m fell=0.00 stalled=0.00 entropy=1.25 kl=0.0020 | sim=26% update=55%
+round  353 decisions= 28.92M fps=  5774 speed=203.6 km/h episode= 6025 m fell=0.00 stalled=0.00 entropy=1.22 kl=0.0020 | sim=22% update=58%
+round  354 decisions= 29.00M fps=  6029 speed=205.8 km/h episode= 3955 m fell=0.00 stalled=0.00 entropy=1.29 kl=0.0023 | sim=18% update=61%
+round  355 decisions= 29.08M fps=  6068 speed=210.3 km/h episode= 5467 m fell=0.00 stalled=0.08 entropy=1.30 kl=0.0021 | sim=17% update=62%
+round  356 decisions= 29.16M fps=  6100 speed=204.7 km/h episode= 5860 m fell=0.00 stalled=0.06 entropy=1.25 kl=0.0017 | sim=22% update=57%
+round  357 decisions= 29.25M fps=  6315 speed=206.5 km/h episode= 5032 m fell=0.00 stalled=0.00 entropy=1.25 kl=0.0022 | sim=18% update=59%
+round  358 decisions= 29.33M fps=  5908 speed=203.9 km/h episode= 3225 m fell=0.00 stalled=0.00 entropy=1.25 kl=0.0024 | sim=20% update=60%
+round  359 decisions= 29.41M fps=  5716 speed=203.9 km/h episode= 3907 m fell=0.00 stalled=0.00 entropy=1.22 kl=0.0024 | sim=22% update=58%
+EVAL round=360 starting
+RESULT shortcutEntries=none
+RESULT ghost saved: /home/<user>/KartSim/kart-train/webclone/rl/runs/ppo-geom-4/records/.pending-360.ksv (151.408 s)
+RESULT ghost outcome: finished
+EMA RACE round=360 hours=0.25 det=finished 168.85 s (7422 m)
+round  360 decisions= 29.49M fps=  6347 speed=202.7 km/h episode= 5127 m fell=0.00 stalled=0.00 entropy=1.25 kl=0.0021 | sim=19% update=60%
+ROLLBACK restored best.pt after 3 regressed evaluations; next learning rate=1.5e-05
+RACE round=360 hours=0.25 det=finished 151.41 s (7421 m) median=151.41 s races=1 | best=142.5760040283203
+round  361 decisions= 29.57M fps=  5895 speed=201.8 km/h episode= 4695 m fell=0.00 stalled=0.00 entropy=1.30 kl=0.0015 | sim=20% update=59%
+round  362 decisions= 29.66M fps=  6131 speed=206.3 km/h episode= 6144 m fell=0.00 stalled=0.00 entropy=1.30 kl=0.0013 | sim=21% update=58%
+round  363 decisions= 29.74M fps=  6105 speed=207.0 km/h episode= 5126 m fell=0.00 stalled=0.08 entropy=1.31 kl=0.0016 | sim=22% update=57%
+round  364 decisions= 29.82M fps=  5665 speed=205.4 km/h episode= 6519 m fell=0.00 stalled=0.00 entropy=1.31 kl=0.0014 | sim=22% update=59%
+round  365 decisions= 29.90M fps=  5599 speed=209.7 km/h episode= 5769 m fell=0.00 stalled=0.07 entropy=1.33 kl=0.0012 | sim=22% update=59%
+round  366 decisions= 29.98M fps=  5540 speed=206.7 km/h episode= 5621 m fell=0.00 stalled=0.09 entropy=1.30 kl=0.0011 | sim=27% update=53%
+round  367 decisions= 30.06M fps=  5554 speed=207.0 km/h episode= 4639 m fell=0.00 stalled=0.00 entropy=1.28 kl=0.0013 | sim=29% update=52%
+round  368 decisions= 30.15M fps=  6401 speed=208.4 km/h episode= 4887 m fell=0.00 stalled=0.00 entropy=1.34 kl=0.0014 | sim=17% update=61%
+round  369 decisions= 30.23M fps=  5696 speed=206.3 km/h episode= 4975 m fell=0.00 stalled=0.00 entropy=1.35 kl=0.0012 | sim=22% update=56%
+round  370 decisions= 30.31M fps=  5793 speed=204.5 km/h episode= 5272 m fell=0.00 stalled=0.00 entropy=1.38 kl=0.0011 | sim=26% update=54%
+round  371 decisions= 30.39M fps=  6058 speed=203.1 km/h episode= 6111 m fell=0.00 stalled=0.00 entropy=1.31 kl=0.0013 | sim=20% update=59%
+round  372 decisions= 30.47M fps=  5702 speed=203.4 km/h episode= 5188 m fell=0.00 stalled=0.00 entropy=1.34 kl=0.0011 | sim=26% update=54%
+RESULT shortcutEntries=none
+RESULT shortcutEntries=none
+RESULT shortcutEntries=none
+RESULT shortcutEntries=none
+RESULT shortcutEntries=none
+node:fs:916
+  handleErrorFromBinding(ctx);
+  ^
+
+Error: EPIPE: broken pipe, write
+    at writeSync (node:fs:916:3)
+    at writeAll (file:///home/<user>/KartSim/kart-train/webclone/KartSim-src/client/env-server.mjs:146612:14)
+    at writeStep (file:///home/<user>/KartSim/kart-train/webclone/KartSim-src/client/env-server.mjs:146685:3)
+    at file:///home/<user>/KartSim/kart-train/webclone/KartSim-src/client/env-server.mjs:146703:5
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  errno: -32,
+  syscall: 'write',
+  code: 'EPIPE'
+}
+
+Node.js v22.23.5
