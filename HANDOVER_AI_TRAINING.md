@@ -47,6 +47,10 @@
   RSI 0.2、official 0.8。6 h 后 best **100.256 s**（round 1080，**0 碰撞**），末段稳定
   100.5–101.5 s；已超过 league1 106.05 s 和 m1b 108.42 s，距专家 91.904 s 还差 8.35 s。
   第二段 `ppo-geom-speed2` 已从 100.256 s best 启动（新 100.256 s ghost、bc_weight 0、lr 3e-5）。见 A.16。
+- **ppo-geom-speed2 / target97（2026-12-10）**：speed2 追 100.256 ghost，2 h / 500 轮停在
+  **100.3–102.4 s 平台**，best **99.888 s**（round 420，首次 sub-100）；entropy 0.87–1.01 不降，
+  ghost 只比策略快 0.37 s，pace 梯度饱和。已停 speed2，用 100.256 ghost 压出 **97.000 s 虚拟目标**，
+  从 99.888 s best 启动 `ppo-geom-target97`（bc_weight 0、lr 3e-5、6 h）。见 A.16。
 - **2b 续二（2026-12-09）**：又修了 CQL 全 batch（改为只算 demo）和 AWAC 减均值（改为严格 advantage>0），
   并加 Q-filtered BC 体检。结果：Q-filtered BC 最好只到 775.3 m（λ=0.05），λ=0.2/0.5 反而掉到 287/227 m；
   用干净 critic（demo-only CQL，Q(expert)+1.42 / Q(random)−14.93）解冻 actor，仍在 1k 内从 773.5 掉到 285 m。
@@ -655,6 +659,21 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
   `selfdrive/ghosts/ghost-100256.json`（100.256 s），`--ksv-time-reward 100`、
   `--bc-weight 0`（仅用于冻结 obs 归一化）、`--lr 3e-5`、official 0.8、RSI 0.2、6 h。
   日志 `selfdrive/ppo-geom-speed2.log`。
+
+**ppo-geom-speed2 / target97（2026-12-10）**
+
+- speed2：从 100.256 s best `--init`，追 `ghost-100256.json`（100.256 s），`bc_weight 0`、
+  `lr 3e-5`、official 0.8、RSI 0.2、160 envs、6 h。
+- 曲线（round: det）：20 101.30；60 101.55；100 101.41；140 102.38；180 100.74；220 100.42；
+  300 100.77；360 100.45；400 100.82；**420 99.888（best，0 碰撞）**；440 100.64；460 100.30；
+  500 101.26。
+- 2 h / 500 轮形成 **100.3–102.4 s 平台**，没有出现预期的 97–98 s 第一波；entropy 在 0.87–1.01
+  徘徊、没有下降到 0.5–0.7；训练 260+ km/h、stalled 0。
+- 原因：ghost 只比策略快 0.37 s，dense pace 梯度已经饱和。已停止 speed2。
+- 新目标：用 `league.build_target(ghost-100256, 97.0)` 压出 `selfdrive/ghosts/target-97.000.json`
+  （progress/line 不变，时间轴压到 97 s），从 `runs/ppo-geom-speed2/best.pt`（99.888 s）启动
+  `ppo-geom-target97`：`--ksv-time-reward 100`、`bc_weight 0`、`lr 3e-5`、official 0.8、
+  RSI 0.2、6 h；日志 `selfdrive/ppo-geom-target97.log`。
 
 ### A.8 快速命令
 

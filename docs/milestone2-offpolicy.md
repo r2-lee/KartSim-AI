@@ -267,3 +267,11 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
   1080 轮 **100.256 s（best，0 碰撞）** → 1480 轮 100.51 s；末段稳定 100.5–101.5 s。
 - 已超过 league1 106.05 s 和 m1b 108.42 s，距专家 91.904 s 还差 8.35 s。
 - 第二段 ppo-geom-speed2 已从 100.256 s best 启动（新 ghost、bc_weight 0、lr 3e-5）。
+
+### ppo-geom-speed2 / target97（2026-12-10）
+
+- speed2 追 100.256 s ghost：2 h / 500 轮停在 **100.3–102.4 s 平台**，best **99.888 s**
+  （round 420，0 碰撞）；entropy 0.87–1.01 不降，训练 260+ km/h、stalled 0。
+- 原因：ghost 只比策略快 0.37 s，pace 梯度饱和。已停。
+- 用 `league.build_target` 把 100.256 ghost 压成 **97.000 s 虚拟目标**，从 99.888 s best 启动
+  `ppo-geom-target97`（bc_weight 0、lr 3e-5、official 0.8、RSI 0.2、6 h）。
