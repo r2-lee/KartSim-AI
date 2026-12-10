@@ -251,3 +251,11 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
 - 期间 round 340 = noProgress 153.15 s（6855 m）、round 360 = finished 151.41 s；
   best 仍是验证阶段的 **142.576 s**，6 h 阶段没有超过它。
 - 202 上本轮 train.py / env-server 已全部退出。
+
+### 自博弈提速 ppo-geom-speed1（2026-12-10，进行中）
+
+- 从 `runs/ppo-geom-4/best.pt`（142.576 s）`--init`；用 `build_reference.py` 把自身
+  `00300-142.576s.ksv` 转成 `ghost-142576.json`（142.576 s），`--ksv-time-reward 100`，
+  几何 obs 不读人类线。
+- lr 5e-5、BC CE 0.15/3 h、RSI 0.2、official 0.8、freeze 0、160 envs、6 h。
+- 早期：round 20 141.10 s、40 136.38 s；训练 217 km/h、stalled 0.09、entropy 1.21、kl 0.0035。

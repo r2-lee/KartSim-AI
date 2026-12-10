@@ -42,6 +42,10 @@
   260 150.40 s → 300 **142.58 s（best）**；训练 stalled 0，速度 186.7 km/h。
   1.8 h 验证窗口在 round 400 自动停止（best 142.576 s）；6 h 速度阶段（RSI 0.2、official 0.8）
   按用户要求于 round 360 停止（影响其他实验），best 仍 **142.576 s**；仍慢于 league1 106.05 s。见 A.16。
+- **ppo-geom-speed1 自博弈提速（2026-12-10，进行中）**：从 142.576 s best 启动，追自身
+  **142.576 s ghost**（`--ksv-time-reward 100`，几何 obs 不读人类线），lr 5e-5、BC CE 0.15/3 h、
+  RSI 0.2、official 0.8。round 20 **141.10 s**、round 40 **136.38 s**；训练 217.4 km/h、
+  episode 3574 m、stalled 0.09、entropy 1.21、kl 0.0035。见 A.16。
 - **2b 续二（2026-12-09）**：又修了 CQL 全 batch（改为只算 demo）和 AWAC 减均值（改为严格 advantage>0），
   并加 Q-filtered BC 体检。结果：Q-filtered BC 最好只到 775.3 m（λ=0.05），λ=0.2/0.5 反而掉到 287/227 m；
   用干净 critic（demo-only CQL，Q(expert)+1.42 / Q(random)−14.93）解冻 actor，仍在 1k 内从 773.5 掉到 285 m。
@@ -630,6 +634,20 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
   （之前把 608 当成“retired observation layout”拒绝续训）。
 - 结论：**demo BC CE 0.4 + `bc_kl 0` 路线有效**，从 1029 m 围栏突破到稳定完赛，best **142.576 s**；
   但仍慢于 league1 的 106.05 s，6 h 速度阶段继续冲 <106 s；EMA 不作为选择依据。
+
+**ppo-geom-speed1：自博弈提速（2026-12-10，进行中）**
+
+- Ghost：从 `webclone/rl/runs/ppo-geom-4/records/00300-142.576s.ksv` 用 `selfdrive/build_reference.py`
+  构建 `selfdrive/ghosts/ghost-142576.json`（1426 samples、3455 line points、timeMs=142576、
+  finishProgress=6906.6）。注意 `build_reference.py` 的 KSV 参数必须是**绝对路径**（它 cwd 到 client）。
+- 配置：从 `runs/ppo-geom-4/best.pt`（142.576 s）`--init`；`--ksv-reference ghost-142576.json
+  --ksv-time-reward 100 --ksv-route-reward 0`；`--geom-obs --frame-stack 4 --norm-clamp 10
+  --held-pulse --repeat 1`；`--official 0.8`、RSI 0.2、`--bc-weight 0.15 --bc-decay-hours 3`、
+  `--bc-kl 0`、`--ema-tau 0.05`、`--freeze-actor-rounds 0`、`--lr 5e-5`、entropy 0.0005、
+  finish bonus 500、160 envs、6 h。
+- 早期结果：round 20 **141.10 s**（EMA 149.50）；round 40 **136.38 s**（EMA 144.75）；
+  round 59 训练 217.4 km/h、episode 3574 m、stalled 0.09、entropy 1.21、kl 0.0035。
+- 状态：运行中；目标先把 142.576 s 压到 <110 s，再考虑接力冲 106 / 91.9。
 
 ### A.8 快速命令
 
