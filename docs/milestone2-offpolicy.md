@@ -290,3 +290,12 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
   24 个单键 state 平移候选，局部最大 sector 2400 drift −4 +13.8 m、sector 480 drift +3 +4.9 m。
 - 全圈验证 baseline 99.808 s，**0 个候选全圈更快**；单键 state 扰动太窄。
 - 下一步 v1：边沿级 ±1..5 拍 + 双喷/EX 窗口，或转 SimBa。
+
+### pb_polish v1：闭环后缀 + 转向联动（2026-12-10）
+
+- v0 全圈失败是开环拼接：候选扇区后仍回放原后缀，局部领先导致后段相位错位。
+- v1：扇区后由 close1 best.pt 闭环接管到终点；drift 同步平移 left/right；去掉 np.roll 回绕。
+- baseline 闭环 99.808 s 精确复现；4 个高收益扇区 × top2 候选 **0 提升**：
+  drift −1 100.544 s、drift −3 99.856 s，其余多为 no-op 99.808 s。
+- 结论：闭环接管正确，但单键整段平移扰动太窄/大量 no-op；下一步边沿级 ±1..5 拍 + 双喷/EX 窗口，
+  仍无全圈收益再转 SimBa。

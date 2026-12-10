@@ -57,7 +57,10 @@
   lr 1.5e-5、official 1.0）best **99.808 s**。导出 6238 tick 确定性轨迹，pb_polish v0 扫 50 个扇区 ×
   24 个单键 state 平移候选；局部最大 sector 2400 drift −4 拍 **+13.8 m**、sector 480 drift +3 **+4.9 m**，
   但**全圈验证 0 个候选**超过 99.808 s。单键 state 平移扰动太窄；下一步做边沿级 ±1..5 拍 +
-  双喷/EX 窗口，或转 SimBa。脚本 `polish_trace.py`、`pb_polish.py`。见 A.16。
+  双喷/EX 窗口，或转 SimBa。脚本 `polish_trace.py`、`pb_polish.py`、`pb_polish_v1.py`。见 A.16。
+  v1 已改成**闭环后缀接管**（扇区后由 close1 best.pt 根据实时 obs 跑到终点）+ drift 联动 left/right +
+  无回绕平移；base 99.808 s 精确复现，4 个高收益扇区 × top2 候选仍然 **0 提升**
+  （drift −1 100.544 s、drift −3 99.856 s，其余多为 no-op 99.808 s）。
 - **2b 续二（2026-12-09）**：又修了 CQL 全 batch（改为只算 demo）和 AWAC 减均值（改为严格 advantage>0），
   并加 Q-filtered BC 体检。结果：Q-filtered BC 最好只到 775.3 m（λ=0.05），λ=0.2/0.5 反而掉到 287/227 m；
   用干净 critic（demo-only CQL，Q(expert)+1.42 / Q(random)−14.93）解冻 actor，仍在 1k 内从 773.5 掉到 285 m。
@@ -703,6 +706,21 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
   **0 个超过 99.808 s**（`RESULT pb_polish no candidate improved the full race`）。
 - 结论：单键 state 平移的 v0 扰动空间太窄，局部出口收益会在后续赛段被抵消。
   下一步 v1：边沿级 ±1..5 拍 + 双喷/EX 触发窗口 + 扇区衔接验证；若仍无全圈收益，再转 SimBa。
+
+**pb_polish v1：闭环后缀 + 转向联动（2026-12-10）**
+
+- v0 全圈失败的原因：候选扇区结束后仍**开环回放原后缀**，局部领先 13.8 m 后整个后段输入相位错位。
+- v1 改动（`webclone/rl/pb_polish_v1.py`）：
+  - 扇区结束后由 `runs/ppo-geom-close1/best.pt` 根据实时 4 帧 obs **闭环接管到终点**，并记录新动作序列；
+  - drift 平移时同步平移 left/right；
+  - 去掉 `np.roll` 回绕，改为边界补 off。
+- 验证（`--sector-list 360,480,2400,3240 --top 2`）：
+  - baseline 闭环 **99.808 s 精确复现**；
+  - sector 360 drift −1 = 100.544 s；sector 3240 drift −3 = 99.856 s；
+  - 其余候选多为 **no-op，仍精确 99.808 s**（boost/exceed 的块平移在多数扇区不改变实际按键）；
+  - **0 个候选超过 baseline**。
+- 结论：闭环后缀修正了 v0 的相位错误，但“单键整段平移”的扰动空间仍然太窄/大量 no-op；
+  下一步应做**边沿级 ±1..5 拍 + 双喷/EX 触发窗口**，若仍无全圈收益再转 SimBa。
 
 ### A.8 快速命令
 
