@@ -42,10 +42,11 @@
   260 150.40 s → 300 **142.58 s（best）**；训练 stalled 0，速度 186.7 km/h。
   1.8 h 验证窗口在 round 400 自动停止（best 142.576 s）；6 h 速度阶段（RSI 0.2、official 0.8）
   按用户要求于 round 360 停止（影响其他实验），best 仍 **142.576 s**；仍慢于 league1 106.05 s。见 A.16。
-- **ppo-geom-speed1 自博弈提速（2026-12-10，进行中）**：从 142.576 s best 启动，追自身
+- **ppo-geom-speed1 自博弈提速（2026-12-10，完成）**：从 142.576 s best 启动，追自身
   **142.576 s ghost**（`--ksv-time-reward 100`，几何 obs 不读人类线），lr 5e-5、BC CE 0.15/3 h、
-  RSI 0.2、official 0.8。round 20 **141.10 s**、round 40 **136.38 s**；训练 217.4 km/h、
-  episode 3574 m、stalled 0.09、entropy 1.21、kl 0.0035。见 A.16。
+  RSI 0.2、official 0.8。6 h 后 best **100.256 s**（round 1080，**0 碰撞**），末段稳定
+  100.5–101.5 s；已超过 league1 106.05 s 和 m1b 108.42 s，距专家 91.904 s 还差 8.35 s。
+  第二段 `ppo-geom-speed2` 已从 100.256 s best 启动（新 100.256 s ghost、bc_weight 0、lr 3e-5）。见 A.16。
 - **2b 续二（2026-12-09）**：又修了 CQL 全 batch（改为只算 demo）和 AWAC 减均值（改为严格 advantage>0），
   并加 Q-filtered BC 体检。结果：Q-filtered BC 最好只到 775.3 m（λ=0.05），λ=0.2/0.5 反而掉到 287/227 m；
   用干净 critic（demo-only CQL，Q(expert)+1.42 / Q(random)−14.93）解冻 actor，仍在 1k 内从 773.5 掉到 285 m。
@@ -635,7 +636,7 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
 - 结论：**demo BC CE 0.4 + `bc_kl 0` 路线有效**，从 1029 m 围栏突破到稳定完赛，best **142.576 s**；
   但仍慢于 league1 的 106.05 s，6 h 速度阶段继续冲 <106 s；EMA 不作为选择依据。
 
-**ppo-geom-speed1：自博弈提速（2026-12-10，进行中）**
+**ppo-geom-speed1：自博弈提速（2026-12-10，完成，best 100.256 s）**
 
 - Ghost：从 `webclone/rl/runs/ppo-geom-4/records/00300-142.576s.ksv` 用 `selfdrive/build_reference.py`
   构建 `selfdrive/ghosts/ghost-142576.json`（1426 samples、3455 line points、timeMs=142576、
@@ -645,9 +646,15 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
   --held-pulse --repeat 1`；`--official 0.8`、RSI 0.2、`--bc-weight 0.15 --bc-decay-hours 3`、
   `--bc-kl 0`、`--ema-tau 0.05`、`--freeze-actor-rounds 0`、`--lr 5e-5`、entropy 0.0005、
   finish bonus 500、160 envs、6 h。
-- 早期结果：round 20 **141.10 s**（EMA 149.50）；round 40 **136.38 s**（EMA 144.75）；
-  round 59 训练 217.4 km/h、episode 3574 m、stalled 0.09、entropy 1.21、kl 0.0035。
-- 状态：运行中；目标先把 142.576 s 压到 <110 s，再考虑接力冲 106 / 91.9。
+- 关键结果：round 20 141.10 s；40 136.38 s；100 122.02 s；200 119.18 s；400 112.74 s；
+  600 **104.45 s**；800 103.74 s；1000 101.25 s；**round 1080 = 100.26 s（best，0 碰撞，
+  27 boosters，50% drifting，final 500 m 6.56 s）**；1200 101.02 s；1480 100.51 s。
+- 末段 400 轮稳定在 **100.5–101.5 s**，每次 eval 都完赛；EMA 约 100.6–101.0 s，只作参考。
+- **已超过 league1 106.05 s 和 m1b 108.42 s**；距专家 91.904 s 还差 8.35 s。
+- 第二段 `ppo-geom-speed2` 已启动：从 100.256 s best `--init`，新 ghost
+  `selfdrive/ghosts/ghost-100256.json`（100.256 s），`--ksv-time-reward 100`、
+  `--bc-weight 0`（仅用于冻结 obs 归一化）、`--lr 3e-5`、official 0.8、RSI 0.2、6 h。
+  日志 `selfdrive/ppo-geom-speed2.log`。
 
 ### A.8 快速命令
 

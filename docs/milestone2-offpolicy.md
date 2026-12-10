@@ -259,3 +259,11 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
   几何 obs 不读人类线。
 - lr 5e-5、BC CE 0.15/3 h、RSI 0.2、official 0.8、freeze 0、160 envs、6 h。
 - 早期：round 20 141.10 s、40 136.38 s；训练 217 km/h、stalled 0.09、entropy 1.21、kl 0.0035。
+
+### 自博弈提速 ppo-geom-speed1 完成（2026-12-10）
+
+- 从 142.576 s best 追自身 142.576 s ghost，6 h、lr 5e-5、BC CE 0.15/3 h、RSI 0.2、official 0.8。
+- 结果：20 轮 141.10 s → 100 轮 122.02 s → 400 轮 112.74 s → 600 轮 104.45 s →
+  1080 轮 **100.256 s（best，0 碰撞）** → 1480 轮 100.51 s；末段稳定 100.5–101.5 s。
+- 已超过 league1 106.05 s 和 m1b 108.42 s，距专家 91.904 s 还差 8.35 s。
+- 第二段 ppo-geom-speed2 已从 100.256 s best 启动（新 ghost、bc_weight 0、lr 3e-5）。
