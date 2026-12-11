@@ -308,3 +308,10 @@ best full 866、rsi_mean 峰值 529；没有崩回 139/190，但 full-start 仍 
   v4 用 hard CE 20 + KL 0 从 v3 微调，trace **0 mismatch**，Round 0 **99.81 s / 0 碰撞**。
 - 纯时间 SimBa `ppo-simba-pure1b`：无 KSV，time penalty 0.02、wall-speed 0.3、finish 500、
   RSI 教师轨迹 0.15、entropy penalty 0.0005；12 线程 1.3–2.9k fps，仍 update-bound。
+
+### SimBa 纯时间训练当前状态（2026-12-11 09:35）
+
+- `ppo-simba-pure1b` round 122 / 2.08 h；eval 20/40/60/80/100/120 =
+  660 m / 1075 m / 143.44 s / stuck 1338 m / 125.71 s / **125.30 s（best）**。
+- 训练 220.7 km/h、episode 5340 m、stalled 0、entropy 0.74、fps 1.4k、update 77%，仍在跑。
+- 已从 143 s 降到 125.3 s，但仍慢于蒸馏热启动的 99.8 s；entropy 未压到 0.4–0.6。

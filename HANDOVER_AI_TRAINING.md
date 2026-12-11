@@ -1,9 +1,11 @@
-# KartSim AI 训练交接文档（2026-12-09 更新）
+# KartSim AI 训练交接文档（2026-12-11 更新）
 
-> 本文件是 2026-12-07 完整版的增补版：**先读下面的 A 节（2026-12-09 最新状态）**，§0–§10 保留为 2026-12-07 的历史记录。
+> 本文件是 2026-12-07 完整版的增补版：**先读下面的 A 节（2026-12-11 最新状态）**，§0–§10 保留为 2026-12-07 的历史记录。
 > 2026-12-07 旧版保留为 `docs/legacy-handover-20261207.md`。
 > 基准：**202 `202 训练机` 上的 `/home/<user>/KartSim/kart-train`（webclone / selfdrive / farm）实际代码、配置、日志、checkpoint 与参考数据**；代码镜像在 `github.com/r2-lee/KartSim-AI`。
-> 状态（2026-12-09）：**所有训练已停止**，没有 `train.py` / `env-server` / `league.py` 进程。当前最好 deterministic 仍是 **106.05 s**（`league1/best.pt`）；5 场中位 106.46 s；单场 105.248 s。2026-12-08/09 的修复与实验证明 no-line 路线到顶，Held+Pulse/BC/DAgger/IQL 仍未产出能完赛的新策略。
+> 状态（2026-12-11 09:35）：**`ppo-simba-pure1b` 正在 202 上运行**（round 122 / 2.08 h），SimBa 纯时间训练 best **125.30 s**；
+> 当前总体最好仍是几何 PPO 的 **99.680 s**（pb_polish v1 全圈，`close1/best.pt` 99.808 s 为精确热启动），
+> 已超过 league1 106.05 s 与 m1b 108.42 s，距专家 91.904 s 还差 7.78 s。除此之外无其他训练进程。
 
 ---
 
@@ -64,8 +66,10 @@
 - **SimBa 落地（2026-12-11）**：`train.py` 新增 `--arch simba`（512 宽 × 3 个 Pre-LN/SiLU 残差块）、
   `--entropy-penalty`、SIL elite CE；`distill_simba.py` 把 99.808 s MLP 教师蒸馏成 SimBa。
   v4 在教师 trace 上 **0 mismatch**，Round 0 **99.81 s / 0 碰撞**。纯时间 SimBa 训练
-  `ppo-simba-pure1b` 已启动（无 KSV，time penalty 0.02、wall-speed 0.3、finish 500、
-  RSI 教师轨迹 0.15、entropy penalty）；12 线程 1.3–2.9k fps，update 57–78%。见 A.17。
+  `ppo-simba-pure1b` 正在跑（无 KSV，time penalty 0.02、wall-speed 0.3、finish 500、
+  RSI 教师轨迹 0.15、entropy penalty）；当前 round 122 / 2.08 h，eval 20/40/60/80/100/120 =
+  660 m / 1075 m / 143.44 s / stuck 1338 m / 125.71 s / **125.30 s（best）**；
+  训练 220.7 km/h、entropy 0.74、fps 1.4k、update 77%。见 A.17。
 - **2b 续二（2026-12-09）**：又修了 CQL 全 batch（改为只算 demo）和 AWAC 减均值（改为严格 advantage>0），
   并加 Q-filtered BC 体检。结果：Q-filtered BC 最好只到 775.3 m（λ=0.05），λ=0.2/0.5 反而掉到 287/227 m；
   用干净 critic（demo-only CQL，Q(expert)+1.42 / Q(random)−14.93）解冻 actor，仍在 1k 内从 773.5 掉到 285 m。
@@ -761,6 +765,9 @@ eval（1k→6k）：715 / **1326** / 236 / 235 / 222 / 222 m；`rsi_mean`：416 
 - 160 envs、6 h、eval 20。
 - CPU 测量：4 线程只有 688 fps（update 88%）；`--torch-threads 12 --inference-threads 4` 后
   1.3–2.9k fps（update 57–78%），仍然 update-bound。前几轮 entropy 0.08–0.32、速度 188 km/h。
+- **状态（2026-12-11 09:35，round 122 / 2.08 h）**：eval 20/40/60/80/100/120 =
+  660 m / 1075 m / 143.44 s / stuck 1338 m / 125.71 s / **125.30 s（best）**；
+  训练 220.7 km/h、episode 5340 m、stalled 0、entropy 0.74、fps 1.4k、update 77%。RUNNING。
 - 如果 6 h 内 update 仍是瓶颈，按计划把 learner 放到 201 GPU（202 只跑 env-server）。
 
 ### A.8 快速命令
